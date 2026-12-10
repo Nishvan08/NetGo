@@ -1,12 +1,47 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Link } from 'react-router-dom'
-import { Pencil, Plus, Database, CheckCircle2, AlertTriangle, Library, Trash2, ShieldCheck } from 'lucide-react'
+import { Pencil, Plus, Database, CheckCircle2, AlertTriangle, Library, Trash2, ShieldCheck, RefreshCw, Copy, Eye, EyeOff } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { ProfileEditor } from '../components/ProfileGate'
 import { Avatar, cx } from '../components/ui'
 import { tmdbConfigured, usingTmdb } from '../lib/catalog'
 import { server, libraryItems } from '../lib/api'
+import { syncKey, syncStatus, linkSyncCode, disableSync, enableSync } from '../lib/sync'
+
+/** Server-side backup of profiles and viewing progress, shared between devices with a sync code. */
+function SyncPanel() {
+  const { toast } = useApp()
+  const [key, setKey] = useState(syncKey)
+  const [show, setShow] = useState(false)
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  if (!server.online) return <p className="text-sm text-muted">Sync needs the NetGo server. Progress is kept in this browser until it’s back.</p>
+  const run = async (fn, msg) => { setBusy(true); try { await fn(); toast(msg, { icon: 'check' }); setKey(syncKey()) } catch (e) { toast(e.message, { icon: 'error' }) } finally { setBusy(false) } }
+  return (
+    <div className="space-y-3 text-sm">
+      {key ? (
+        <>
+          <p className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#46d369]" /> Profiles, Continue Watching, history and My List are saved on the server{syncStatus.lastSync ? ` · last synced ${new Date(syncStatus.lastSync).toLocaleTimeString()}` : ''}.</p>
+          {syncStatus.error && <p className="text-brand">Last sync failed: {syncStatus.error}</p>}
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="bg-[#2a2a2a] rounded px-3 py-2 font-mono text-xs break-all">{show ? key : '•'.repeat(24)}</code>
+            <button className="border border-white/30 rounded px-3 py-2 hover:border-white" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide sync code' : 'Show sync code'}>{show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</button>
+            <button className="flex items-center gap-2 border border-white/30 rounded px-3 py-2 hover:border-white" onClick={() => navigator.clipboard.writeText(key).then(() => toast('Sync code copied', { icon: 'check' }))}><Copy className="size-4" /> Copy code</button>
+          </div>
+          <p className="text-muted">Enter this code on another device or a new NetGo address to continue where you left off. Treat it like a password.</p>
+        </>
+      ) : <p className="text-muted">Sync is off on this device — progress is only stored in this browser.</p>}
+      <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); run(async () => { await linkSyncCode(code); location.reload() }, 'Linked — loading your profiles') }}>
+        <input className="flex-1 min-w-56 bg-[#2a2a2a] rounded px-3 py-2 outline-none border border-transparent focus:border-white/50" placeholder="Sync code from another device" value={code} onChange={(e) => setCode(e.target.value)} aria-label="Sync code from another device" />
+        <button className="flex items-center gap-2 border border-white/30 rounded px-4 py-2 hover:border-white disabled:opacity-40" disabled={!code.trim() || busy}><RefreshCw className="size-4" /> Use this code</button>
+      </form>
+      {key
+        ? <button className="text-muted hover:text-white underline" onClick={() => { disableSync(); setKey(null); toast('Sync turned off on this device') }}>Turn off sync on this device</button>
+        : <button className="text-muted hover:text-white underline" disabled={busy} onClick={() => run(enableSync, 'Sync turned on')}>Turn sync on</button>}
+    </div>
+  )
+}
 
 
 function Section({ id, title, children, desc }) {
@@ -133,7 +168,11 @@ export default function Account() {
         </div>
       </Section>
 
-      <Section title="Privacy & data" desc="Stored locally in this browser.">
+      <Section title="Sync & backup" desc="Keep your progress across devices.">
+        <SyncPanel />
+      </Section>
+
+      <Section title="Privacy & data" desc="Stored in this browser, and on your NetGo server when sync is on.">
         <div className="flex flex-wrap gap-3">
           <button onClick={clearHistory} disabled={!continueWatching.length} className="flex items-center gap-2 border border-white/30 rounded px-4 py-2 text-sm hover:border-white disabled:opacity-40"><Database className="size-4" /> Clear viewing activity</button>
           {confirmReset ? (

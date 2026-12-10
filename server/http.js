@@ -24,7 +24,7 @@ const cache = new TtlCache(800)
 const inflight = new Map()
 
 // Per-host politeness: at most one request at a time per host, spaced by a minimum gap.
-const GAP_MS = { 'commons.wikimedia.org': 300, 'archive.org': 250, 'api.themoviedb.org': 0 }
+const GAP_MS = { 'commons.wikimedia.org': 500, 'upload.wikimedia.org': 1000, 'archive.org': 300, 'api.themoviedb.org': 0 }
 const queues = new Map()
 function throttled(url, run) {
   const host = new URL(url).hostname
@@ -42,8 +42,16 @@ export async function fetchJson(url, { ttl = 10 * 60_000, headers = {}, timeout 
   if (hit !== undefined) return hit
   if (inflight.has(key)) return inflight.get(key)
   const p = (async () => {
-    const res = await throttled(url, () => fetch(url, { headers: { 'User-Agent': config.userAgent, Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(timeout) }))
-      .catch((e) => { throw new UpstreamError(`Could not reach ${new URL(url).host}: ${e.name === 'TimeoutError' ? 'timed out' : e.cause?.code || e.cause?.message || e.message}`) })
+    let res
+    // Back off and retry when a source rate-limits us (honours Retry-After, up to ~45 s in total).
+    for (let attempt = 0; ; attempt++) {
+      res = await throttled(url, () => fetch(url, { headers: { 'User-Agent': config.userAgent, Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(timeout) }))
+        .catch((e) => { throw new UpstreamError(`Could not reach ${new URL(url).host}: ${e.name === 'TimeoutError' ? 'timed out' : e.cause?.code || e.cause?.message || e.message}`) })
+      if (res.status !== 429 || attempt >= 3) break
+      res.body?.cancel().catch(() => {})
+      const wait = Math.min(20_000, (Number(res.headers.get('retry-after')) || 0) * 1000 || 4000 * 2 ** attempt)
+      await new Promise((r) => setTimeout(r, wait))
+    }
     if (res.status === 429) throw new UpstreamError(`${new URL(url).host} is rate-limiting requests — wait a minute and try again.`, 503)
     if (!res.ok) {
       const body = await res.json().catch(() => ({}))
@@ -82,10 +90,17 @@ export async function fetchText(url, { timeout = 20_000, maxBytes = 2_000_000, l
 }
 
 /** Probe a media URL with a 1-byte range request (cheaper than downloading). */
-export async function probeMedia(url, { timeout = 12_000 } = {}) {
+export async function probeMedia(url, { timeout = 12_000, retries = 2 } = {}) {
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': config.userAgent, Range: 'bytes=0-0' }, redirect: 'follow', signal: AbortSignal.timeout(timeout) })
-    res.body?.cancel().catch(() => {})
+    let res
+    for (let attempt = 0; ; attempt++) {
+      res = await throttled(url, () => fetch(url, { headers: { 'User-Agent': config.userAgent, Range: 'bytes=0-0' }, redirect: 'follow', signal: AbortSignal.timeout(timeout) }))
+      res.body?.cancel().catch(() => {})
+      if (res.status !== 429 || attempt >= retries) break
+      await new Promise((r) => setTimeout(r, Math.min(20_000, (Number(res.headers.get('retry-after')) || 0) * 1000 || 5000 * 2 ** attempt)))
+    }
+    // Rate limiting says nothing about whether the file exists.
+    if (res.status === 429) return { ok: false, rateLimited: true, status: 429, type: '', error: 'Rate-limited by the host' }
     const type = res.headers.get('content-type') || ''
     const ok = (res.status === 200 || res.status === 206) && /video|mpegurl|octet-stream|quicktime|ogg|dash/i.test(type)
     return { ok, status: res.status, type, error: ok ? null : `HTTP ${res.status}${type ? ` (${type})` : ''}` }

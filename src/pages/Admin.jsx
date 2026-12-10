@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ShieldCheck, Search, Loader2, LogOut, Library, Compass, CheckCircle2, AlertTriangle, XCircle, ExternalLink, RefreshCw,
-  Trash2, Film, Tv, Clock, Upload, Plus, X, Save, Link2, Unlink, Eye,
+  Trash2, Film, Tv, Clock, Upload, Plus, X, Save, Link2, Unlink, Eye, Layers, ListChecks, FileWarning, StopCircle,
 } from 'lucide-react'
 import { api, server, refreshLibrary } from '../lib/api'
 import { useApp } from '../context/AppContext'
@@ -104,7 +104,7 @@ function Discover({ call, onImported }) {
       <label className="flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={hideIneligible} onChange={(e) => setHideIneligible(e.target.checked)} /> Hide trailers, clips and items without a usable licence</label>
       <Notice>
         {provider === 'commons'
-          ? <p>Wikimedia Commons only hosts free content and publishes machine-readable licences, so Creative Commons / CC0 files are imported as <b>verified</b>. Public-domain claims still need your review for territory <b>{server.territory}</b>.</p>
+          ? <p>Wikimedia Commons only hosts free content and publishes machine-readable licences, so Creative Commons / CC0 files are imported as <b>verified</b>. Public-domain files are verified only when Commons records a specific rationale (e.g. “PD US not renewed”) <i>and</i> the film is old enough for the <b>{server.territory}</b> term to have ended; otherwise they need your review. For many titles at once, use <b>Bulk import</b>.</p>
           : <p>Internet Archive licences are set by the uploader, so every item is imported as <b>needs review</b> and stays unpublished until you approve it with a rights note. Not every upload is public domain.</p>}
       </Notice>
       {err && <Notice tone="error" title="Search failed">{err}</Notice>}
@@ -506,6 +506,238 @@ function MediaCard({ m, call, act, patchMedia }) {
   )
 }
 
+// ── Bulk import ─────────────────────────────────────────────────────────────
+const STATUS = {
+  ready: ['Verified · will publish', 'border-[#46d369]/60 text-[#46d369]'],
+  'needs-approval': ['Needs approval', 'border-[#f5b50a]/60 text-[#f5b50a]'],
+  'unknown-duration': ['Length unknown', 'border-white/30 text-white/70'],
+  duplicate: ['Duplicate', 'border-white/20 text-muted'],
+  'too-short': ['Too short', 'border-white/20 text-muted'],
+  extract: ['Trailer / clip', 'border-white/20 text-muted'],
+  'not-film': ['Not a film', 'border-white/20 text-muted'],
+  'rights-unclear': ['Rights unclear', 'border-brand/60 text-brand'],
+  failed: ['Failed', 'border-brand/60 text-brand'],
+  imported: ['Published', 'border-[#46d369]/60 text-[#46d369]'],
+  draft: ['Draft', 'border-[#f5b50a]/60 text-[#f5b50a]'],
+  skipped: ['Skipped', 'border-white/20 text-muted'],
+}
+const Pill = ({ s }) => { const [label, tone] = STATUS[s] || [s, 'border-white/20 text-muted']; return <span className={cx('inline-block border rounded px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap', tone)}>{label}</span> }
+
+/** Poll a background job until it finishes. */
+function useJob(call) {
+  const [job, setJob] = useState(null)
+  useEffect(() => {
+    if (!job || job.status !== 'running') return
+    const t = setTimeout(async () => { try { setJob(await call(`/bulk/jobs/${job.id}`)) } catch { /* keep polling */ } }, 1500)
+    return () => clearTimeout(t)
+  }, [job, call])
+  return [job, setJob]
+}
+
+function Progress({ job, call, setJob }) {
+  if (!job) return null
+  const pct = job.kind === 'import' && job.total ? Math.round((job.done / job.total) * 100) : null
+  return (
+    <div className="bg-panel rounded-lg p-3 space-y-2" aria-live="polite">
+      <div className="flex items-center gap-3 text-sm">
+        {job.status === 'running' ? <Loader2 className="size-4 animate-spin" /> : job.status === 'done' ? <CheckCircle2 className="size-4 text-[#46d369]" /> : <AlertTriangle className="size-4 text-[#f5b50a]" />}
+        <span className="flex-1">{job.message || job.status}{job.error && <span className="text-brand"> — {job.error}</span>}</span>
+        {job.status === 'running' && <button className={btnGhost} onClick={async () => setJob(await call(`/bulk/jobs/${job.id}/cancel`, { method: 'POST' }))}><StopCircle className="size-4" /> Stop</button>}
+      </div>
+      {pct != null && <div className="h-1.5 bg-white/10 rounded"><div className="h-full bg-brand rounded transition-all" style={{ width: `${pct}%` }} /></div>}
+      {job.counts && Object.keys(job.counts).length > 0 && <p className="text-xs text-muted flex flex-wrap gap-2">{Object.entries(job.counts).map(([k, n]) => <span key={k}><Pill s={k} /> {n}</span>)}</p>}
+    </div>
+  )
+}
+
+function BulkImport({ call }) {
+  const [providers, setProviders] = useState([])
+  const [form, setForm] = useState({ provider: 'commons', preset: 'pd-us-not-renewed', q: '', minMinutes: 40, limit: 100, requireFilm: true })
+  const [scan, setScan] = useJob(call)
+  const [imp, setImp] = useJob(call)
+  const [selected, setSelected] = useState(new Set())
+  const [filter, setFilter] = useState('eligible')
+  const [opts, setOpts] = useState({ matchTmdb: true, importDeclared: false })
+  const [err, setErr] = useState('')
+
+  const [contactSet, setContactSet] = useState(true)
+  useEffect(() => { call('/providers').then((r) => { setProviders(r.providers); setContactSet(r.contactSet) }).catch((e) => setErr(e.message)) }, [call])
+  const prov = providers.find((p) => p.id === form.provider)
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }))
+
+  const items = scan?.items || []
+  const selectable = (i) => i.status === 'ready' || i.status === 'unknown-duration' || (i.status === 'needs-approval' && opts.importDeclared)
+  // Pre-select everything importable when a scan finishes.
+  useEffect(() => { if (scan?.status && scan.status !== 'running') setSelected(new Set(items.filter(selectable).map((i) => i.externalId))) }, [scan?.status, opts.importDeclared]) // eslint-disable-line
+  const shown = items.filter((i) => filter === 'all' || (filter === 'eligible' ? ['ready', 'needs-approval', 'unknown-duration'].includes(i.status) : !['ready', 'needs-approval', 'unknown-duration'].includes(i.status)))
+  const outcome = new Map((imp?.items || []).map((r) => [r.externalId, r]))
+
+  const startScan = async (e) => {
+    e.preventDefault(); setErr(''); setImp(null)
+    try { setScan(await call('/bulk/scan', { method: 'POST', body: { ...form, minMinutes: Number(form.minMinutes), limit: Number(form.limit) } })) } catch (x) { setErr(x.message) }
+  }
+  const startImport = async () => {
+    setErr('')
+    const chosen = items.filter((i) => selected.has(i.externalId)).map(({ provider, externalId, title }) => ({ provider, externalId, title }))
+    try { setImp(await call('/bulk/import', { method: 'POST', body: { items: chosen, minMinutes: Number(form.minMinutes), requireFilm: form.requireFilm, ...opts } })) } catch (x) { setErr(x.message) }
+  }
+  useEffect(() => { if (imp?.status && imp.status !== 'running') refreshLibrary() }, [imp?.status])
+
+  return (
+    <div className="space-y-4">
+      <form onSubmit={startScan} className="bg-panel rounded-lg p-4 grid gap-3 md:grid-cols-6 items-end">
+        <label className="text-xs text-muted md:col-span-2">Source
+          <select className={cx(input, 'mt-1')} value={form.provider} onChange={(e) => { const p = providers.find((x) => x.id === e.target.value); setForm((f) => ({ ...f, provider: e.target.value, preset: p?.presets[0]?.id || '' })) }}>
+            {providers.map((p) => <option key={p.id} value={p.id}>{p.name}{p.verifiesLicense ? ' — licences reviewed by source' : ' — uploader-declared licences'}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-muted md:col-span-2">Collection
+          <select className={cx(input, 'mt-1')} value={form.preset} onChange={set('preset')}>
+            <option value="">All film collections</option>
+            {(prov?.presets || []).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-muted md:col-span-2">Keywords (optional)
+          <input className={cx(input, 'mt-1')} value={form.q} onChange={set('q')} placeholder="e.g. western, Hitchcock, noir" />
+        </label>
+        <label className="text-xs text-muted">Minimum length (min)
+          <input type="number" min="1" max="240" className={cx(input, 'mt-1')} value={form.minMinutes} onChange={set('minMinutes')} />
+        </label>
+        <label className="text-xs text-muted">Stop after (eligible)
+          <input type="number" min="1" max="500" className={cx(input, 'mt-1')} value={form.limit} onChange={set('limit')} />
+        </label>
+        <label className="text-sm flex items-center gap-2 md:col-span-3"><input type="checkbox" checked={form.requireFilm} onChange={set('requireFilm')} /> Only items the source categorises as films</label>
+        <button className={cx(btnPrimary, 'justify-center')} disabled={scan?.status === 'running'}><Search className="size-4" /> Scan</button>
+      </form>
+      <Notice>
+        <p><b>Verified</b> titles have a licence reviewed by the source: Creative Commons on Wikimedia Commons, or a Commons public-domain rationale (e.g. “PD US not renewed”) for a film released long enough ago that the {server.territory} term has also ended. They are published on import.</p>
+        <p><b>Needs approval</b> means the uploader declared the licence (e.g. most Internet Archive items). These are only imported as drafts if you tick the option, and stay hidden until you approve them in the Approvals tab.</p>
+        <p>Every import re-reads the source, rechecks the length and licence, checks the video is reachable, and skips duplicates already in the library.</p>
+      </Notice>
+      {!contactSet && (
+        <Notice tone="warn" title="Set CONTACT_URL for faster imports">
+          <p>Wikimedia asks automated clients to say how to contact their operator and throttles anonymous ones much harder (HTTP 429), which slows bulk imports. Add <code>CONTACT_URL=</code> with a web page or email address of yours to the server’s <code>.env</code> and restart.</p>
+        </Notice>
+      )}
+      {err && <Notice tone="error">{err}</Notice>}
+      <Progress job={scan} call={call} setJob={setScan} />
+      {items.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {[['eligible', 'Importable'], ['rejected', 'Excluded'], ['all', 'All']].map(([id, label]) => <button key={id} className={cx(btn, filter === id ? 'bg-white text-black' : 'border border-white/20')} onClick={() => setFilter(id)}>{label}</button>)}
+            <span className="text-muted ml-2">{selected.size} selected</span>
+            <button className={btnGhost} onClick={() => setSelected(new Set(items.filter(selectable).map((i) => i.externalId)))}>Select importable</button>
+            <button className={btnGhost} onClick={() => setSelected(new Set())}>Clear</button>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-sm">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={opts.matchTmdb} onChange={(e) => setOpts((o) => ({ ...o, matchTmdb: e.target.checked }))} /> Match TMDB metadata (only exact title + year)</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={opts.importDeclared} onChange={(e) => setOpts((o) => ({ ...o, importDeclared: e.target.checked }))} /> Also import drafts that need approval</label>
+            <button className={cx(btnPrimary, 'ml-auto')} disabled={!selected.size || imp?.status === 'running' || scan?.status === 'running'} onClick={startImport}><Upload className="size-4" /> Import {selected.size} selected</button>
+          </div>
+          <Progress job={imp} call={call} setJob={setImp} />
+          <ul className="divide-y divide-line bg-panel rounded-lg">
+            {shown.map((i) => {
+              const r = outcome.get(i.externalId)
+              return (
+                <li key={i.externalId} className="flex gap-3 p-2 items-center">
+                  <input type="checkbox" aria-label={`Select ${i.title}`} disabled={!selectable(i)} checked={selected.has(i.externalId)} onChange={(e) => setSelected((s) => { const n = new Set(s); e.target.checked ? n.add(i.externalId) : n.delete(i.externalId); return n })} />
+                  <img src={i.thumb} alt="" loading="lazy" className="w-24 aspect-video object-cover rounded bg-black shrink-0" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium truncate">{i.title} <span className="text-muted font-normal">{i.year || ''}</span></p>
+                    <p className="text-xs text-muted truncate">{i.durationSec ? `${Math.round(i.durationSec / 60)} min · ` : ''}{i.license?.type}{i.hasCaptions ? ' · subtitles' : ''}</p>
+                    <p className="text-xs text-white/60 line-clamp-1">{r ? r.reason : i.reason}</p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <Pill s={r ? r.outcome : i.status} />
+                    <a href={i.pageUrl} target="_blank" rel="noreferrer noopener" className="text-xs text-muted hover:text-white inline-flex items-center gap-1">Source <ExternalLink className="size-3" /></a>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
+    </div>
+  )
+}
+
+function Approvals({ call }) {
+  const [rows, setRows] = useState(null)
+  const [sel, setSel] = useState(new Set())
+  const [note, setNote] = useState('')
+  const [msg, setMsg] = useState(null)
+  const load = useCallback(() => call('/pending').then((r) => setRows(r.media)).catch((e) => setMsg({ tone: 'error', text: e.message })), [call])
+  useEffect(() => { load() }, [load])
+  const approve = async () => {
+    try {
+      const r = await call('/bulk/approve', { method: 'POST', body: { mediaIds: [...sel], rightsNotes: note } })
+      setMsg({ tone: 'ok', text: `Approved ${r.approved} video${r.approved === 1 ? '' : 's'}; ${r.titles} title${r.titles === 1 ? '' : 's'} updated.` }); setSel(new Set()); load(); refreshLibrary()
+    } catch (e) { setMsg({ tone: 'error', text: e.message }) }
+  }
+  if (!rows) return <Loader2 className="size-6 animate-spin" />
+  return (
+    <div className="space-y-4">
+      <Notice tone="warn" title="Approve only what you are confident about">
+        <p>These videos were imported with a licence declared by the uploader. Check each source page and the territory note. Your rights note is stored with every approved video.</p>
+      </Notice>
+      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+      {!rows.length ? <p className="text-muted">Nothing is waiting for approval.</p> : (
+        <>
+          <div className="flex flex-wrap gap-2 items-center text-sm">
+            <button className={btnGhost} onClick={() => setSel(new Set(rows.map((r) => r.id)))}>Select all ({rows.length})</button>
+            <button className={btnGhost} onClick={() => setSel(new Set())}>Clear</button>
+            <span className="text-muted">{sel.size} selected</span>
+          </div>
+          <ul className="divide-y divide-line bg-panel rounded-lg">
+            {rows.map((r) => (
+              <li key={r.id} className="flex gap-3 p-3 items-start">
+                <input type="checkbox" className="mt-1" aria-label={`Select ${r.title}`} checked={sel.has(r.id)} onChange={(e) => setSel((s) => { const n = new Set(s); e.target.checked ? n.add(r.id) : n.delete(r.id); return n })} />
+                <div className="min-w-0 flex-1 text-sm">
+                  <p className="font-medium">{r.title} <span className="text-muted">{r.year || ''}</span> <span className="text-xs text-muted">· {r.license_type} · {r.provider}{r.duration_sec ? ` · ${Math.round(r.duration_sec / 60)} min` : ''}</span></p>
+                  {r.territory_note && <p className="text-xs text-white/70 mt-1">{r.territory_note}</p>}
+                </div>
+                <a href={r.page_url} target="_blank" rel="noreferrer noopener" className="text-xs text-muted hover:text-white inline-flex items-center gap-1 shrink-0">Source <ExternalLink className="size-3" /></a>
+              </li>
+            ))}
+          </ul>
+          <textarea className={cx(input, 'min-h-20')} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Rights note, e.g. “US public domain: no copyright notice (checked the opening titles); released 1959, over 50 years ago for the UAE.”" aria-label="Rights note" />
+          <button className={btnPrimary} disabled={!sel.size || note.trim().length < 10} onClick={approve}><CheckCircle2 className="size-4" /> Approve {sel.size} selected</button>
+        </>
+      )}
+    </div>
+  )
+}
+
+function ImportLog({ call }) {
+  const [outcome, setOutcome] = useState('failed')
+  const [history, setHistory] = useState(false)
+  const [rows, setRows] = useState(null)
+  useEffect(() => { setRows(null); call(`/bulk/report?outcome=${outcome}${history ? '&history=1' : ''}`).then((r) => setRows(r.entries)).catch(() => setRows([])) }, [call, outcome, history])
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-2 text-sm">
+        {['failed', 'skipped', 'imported', 'draft'].map((o) => <button key={o} className={cx(btn, outcome === o ? 'bg-white text-black' : 'border border-white/20')} onClick={() => setOutcome(o)}><Pill s={o} /></button>)}
+      </div>
+      {outcome === 'failed' && (
+        <label className="flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={history} onChange={(e) => setHistory(e.target.checked)} /> Include attempts that later succeeded (full history)</label>
+      )}
+      {!rows ? <Loader2 className="size-6 animate-spin" /> : !rows.length ? <p className="text-muted text-sm">No {outcome} imports.</p> : (
+        <ul className="divide-y divide-line bg-panel rounded-lg text-sm">
+          {rows.map((r) => (
+            <li key={r.id} className="p-3 flex gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium truncate">{r.title || r.external_id}</p>
+                <p className="text-xs text-white/70">{r.reason}{r.attempts > 1 ? ` · ${r.attempts} attempts` : ''}</p>
+              </div>
+              <span className="text-xs text-muted shrink-0">{r.provider} · {r.at.slice(0, 16).replace('T', ' ')}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 export default function Admin() {
   const { token, call, login, logout } = useAdminApi()
   const [tab, setTab] = useState('library')
@@ -521,14 +753,16 @@ export default function Admin() {
       </div>
       {!token ? <Login onLogin={login} /> : (
         <>
-          <div className="flex gap-2 border-b border-line">
-            {[['library', 'Library', Library], ['discover', 'Discover', Compass]].map(([id, label, Icon]) => (
-              <button key={id} onClick={() => setTab(id)} className={cx('flex items-center gap-2 px-4 py-2 -mb-px border-b-2 font-medium', tab === id ? 'border-brand text-white' : 'border-transparent text-muted hover:text-white')}><Icon className="size-4" />{label}</button>
+          <div className="flex gap-1 md:gap-2 border-b border-line overflow-x-auto">
+            {[['library', 'Library', Library], ['bulk', 'Bulk import', Layers], ['approvals', 'Approvals', ListChecks], ['discover', 'Discover', Compass], ['report', 'Import log', FileWarning]].map(([id, label, Icon]) => (
+              <button key={id} onClick={() => setTab(id)} className={cx('flex items-center gap-2 px-3 md:px-4 py-2 -mb-px border-b-2 font-medium whitespace-nowrap', tab === id ? 'border-brand text-white' : 'border-transparent text-muted hover:text-white')}><Icon className="size-4" />{label}</button>
             ))}
           </div>
-          {tab === 'library'
-            ? <LibraryTab call={call} openId={openId} setOpenId={setOpenId} />
-            : <Discover call={call} onImported={(t) => { refreshLibrary(); setTab('library'); setOpenId(t.id) }} />}
+          {tab === 'library' && <LibraryTab call={call} openId={openId} setOpenId={setOpenId} />}
+          {tab === 'bulk' && <BulkImport call={call} />}
+          {tab === 'approvals' && <Approvals call={call} />}
+          {tab === 'report' && <ImportLog call={call} />}
+          {tab === 'discover' && <Discover call={call} onImported={(t) => { refreshLibrary(); setTab('library'); setOpenId(t.id) }} />}
           <p className="text-xs text-[#666]">This tool screens licences; it is not legal advice. Public-domain status differs by country — approve only titles you are confident can be streamed where you operate.</p>
         </>
       )}

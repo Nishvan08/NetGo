@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { load, save, session, clearAll } from '../lib/storage'
 import { getPlayback } from '../lib/api'
+import { persist } from '../lib/sync'
 
 const AppCtx = createContext(null)
 export const useApp = () => useContext(AppCtx)
@@ -59,9 +60,9 @@ export function AppProvider({ children }) {
   const [reportOpen, setReportOpen] = useState(null) // null | { context?: string }
   const toastId = useRef(0)
 
-  useEffect(() => save('profiles', profiles), [profiles])
+  useEffect(() => persist('profiles', profiles), [profiles])
   useEffect(() => save('settings', settings), [settings])
-  useEffect(() => { if (activeId) save(`data:${activeId}`, data) }, [data, activeId])
+  useEffect(() => { if (activeId) persist('data', data, activeId) }, [data, activeId])
 
   const profile = profiles.find((p) => p.id === activeId) || null
 

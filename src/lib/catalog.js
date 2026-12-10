@@ -49,13 +49,36 @@ const row = (id, title, items, kind = 'standard') => ({ id, title, items: markPl
 
 // ── NetGo library (rights-cleared titles that can actually be streamed) ────
 const libFilter = { movies: (i) => i.mediaType === 'movie', shows: (i) => i.mediaType === 'tv', anime: (i) => i.isAnime || i.genres.includes('Animation') }
+// A large library is split into genre rows so no single row holds hundreds of titles.
+const has = (...g) => (i) => g.some((x) => i.genres?.includes(x))
+const LIB_GROUPS = [
+  ['netgo-noir', 'Crime, Noir & Mystery', has('Crime', 'Mystery', 'Thriller')],
+  ['netgo-western', 'Westerns', has('Western')],
+  ['netgo-comedy', 'Comedies', has('Comedy')],
+  ['netgo-horror', 'Horror & Sci-Fi', has('Horror', 'Science Fiction')],
+  ['netgo-drama', 'Dramas & Romance', has('Drama', 'Romance')],
+  ['netgo-silent', 'Silent Era', (i) => i.year && i.year < 1930],
+  ['netgo-adventure', 'Action & Adventure', has('Action', 'Adventure', 'War')],
+  ['netgo-docs', 'Documentaries', has('Documentary')],
+  ['netgo-animation', 'Animation', has('Animation')],
+]
+const ROW_CAP = 40
+const byQuality = (a, b) => (b.rating || 0) * Math.log10((b.voteCount || 0) + 10) - (a.rating || 0) * Math.log10((a.voteCount || 0) + 10)
+
 function libraryRows(page, profile) {
   const all = filt(libraryItems(), profile)
   const pick = libFilter[page] ? all.filter(libFilter[page]) : all
   if (!pick.length) return []
-  const rows = [row('netgo-library', page === 'home' || !libFilter[page] ? 'Watch Free on NetGo' : `Free ${page === 'shows' ? 'Shows' : page === 'anime' ? 'Animation' : 'Movies'} on NetGo`, pick)]
+  const ranked = [...pick].sort(byQuality)
+  const rows = [row('netgo-library', page === 'home' || !libFilter[page] ? 'Watch Free on NetGo' : `Free ${page === 'shows' ? 'Shows' : page === 'anime' ? 'Animation' : 'Movies'} on NetGo`, ranked.slice(0, ROW_CAP))]
   const recent = [...pick].sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt))).slice(0, 12)
   if (page === 'home' && pick.length > 6) rows.push(row('netgo-new', 'Recently Added to NetGo', recent))
+  if ((page === 'home' || page === 'movies') && pick.length > 24) {
+    for (const [id, title, test] of LIB_GROUPS) {
+      const items = ranked.filter(test)
+      if (items.length >= 6) rows.push(row(id, `Free ${title}`, items.slice(0, ROW_CAP)))
+    }
+  }
   return rows
 }
 

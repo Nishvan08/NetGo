@@ -8,11 +8,43 @@ import { classifyLicense, looksLikeExtract } from '../licensing.js'
 const API = 'https://commons.wikimedia.org/w/api.php'
 const strip = (s = '') => String(s).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/\s+/g, ' ').trim()
 const VI = 'url|size|mediatype|extmetadata|derivatives'
-const META = 'LicenseShortName|LicenseUrl|Artist|ImageDescription|DateTimeOriginal|ObjectName|Credit|AttributionRequired'
+const META = 'LicenseShortName|LicenseUrl|Artist|ImageDescription|DateTimeOriginal|ObjectName|Credit|AttributionRequired|Categories'
+
+// Discovery presets. `hastemplate:` selects files by the licence template on their description page, so
+// every hit carries the specific public-domain rationale (or CC licence) that Commons reviewers check.
+// `filesize:` (KB) skips short clips early; duration is then checked exactly from the file metadata.
+export const PRESETS = {
+  'pd-us-expired': { label: 'Public domain — US copyright expired (pre-1931 releases)', search: 'filetype:video filesize:>60000 hastemplate:"PD-US-expired"' },
+  'pd-us-not-renewed': { label: 'Public domain — US copyright not renewed', search: 'filetype:video filesize:>100000 hastemplate:"PD-US-not renewed"' },
+  'pd-us-no-notice': { label: 'Public domain — published without copyright notice', search: 'filetype:video filesize:>100000 hastemplate:"PD-US-no notice"' },
+  'pd-usgov': { label: 'Public domain — US Government works (documentaries)', search: 'filetype:video filesize:>150000 hastemplate:"PD-USGov" deepcat:"Documentary films"' },
+  'silent': { label: 'Silent films (public domain)', search: 'filetype:video filesize:>60000 deepcat:"Silent films videos"' },
+  'animation': { label: 'Animated films', search: 'filetype:video filesize:>60000 deepcat:"Animated films"' },
+  'documentary': { label: 'Documentaries', search: 'filetype:video filesize:>150000 deepcat:"Documentary films"' },
+  'open-movies': { label: 'Blender Foundation open movies (CC BY)', search: 'filetype:video deepcat:"Blender Foundation"' },
+}
+
+/** Licence-rationale categories that templates such as {{PD-US-expired}} add to a file page. */
+const PD_REASON = /^(PD[ -]US[ -](expired|not renewed|no notice|unpublished|Government|Army|Navy|Air Force|Marines|NASA|Coast Guard|Military|NARA)|PD[ -]USGov|PD[ -]US[ -]1923|PD[ -]old[ -](70|80|100)(?![ -]auto)|PD[ -]1996|Public domain due to (age|copyright expiration))/i
+const FILM_CAT = /\b(films?|movies?|documentar|animated|cartoons?|serials?|newsreels?|television episodes?)\b/i
 
 function cleanName(fileTitle) {
   return fileTitle.replace(/^File:/, '').replace(/\.(webm|ogv|ogg|mp4|mpg|mpeg)$/i, '').replace(/[_]+/g, ' ')
     .replace(/\b(4k|1080p|720p|full movie|hd)\b/gi, '').replace(/\s*[-–]\s*(Blender Fo?undation)\s*$/i, '').replace(/\s{2,}/g, ' ').trim()
+}
+
+/** Upload names carry years, directors and format notes ("Detour (1945) by Edgar G. Ulmer", "… - 16mm - UHD"). */
+export function tidyTitle(raw) {
+  let t = cleanName(String(raw).split(/title QS:|label QS:/)[0])
+  const paren = t.match(/^(.{2,}?)\s*\((?:1[89]\d{2}|20\d{2})(?:[^)]*)\)/)
+  if (paren) t = paren[1]
+  return t
+    .replace(/\s*[-–]\s*(16mm|35mm|flat|mono|uhd|sd|hq|restored|colori[sz]ed).*$/i, '')
+    .replace(/\s*\((raw|restored|remastered|colori[sz]ed|high quality|hq|full)[^)]*\)\s*/gi, ' ')
+    .replace(/\b(high quality|full film|complete film)\b/gi, '')
+    .replace(/[\s,.-]*(?<!\d)(1[89]\d{2}|20\d{2})\s*$/, '')
+    .replace(/\s+film$/i, '')
+    .replace(/\s{2,}/g, ' ').trim()
 }
 
 function toCandidate(page) {
@@ -20,11 +52,15 @@ function toCandidate(page) {
   if (!vi) return null
   const em = vi.extmetadata || {}
   const v = (k) => strip(em[k]?.value || '')
-  const year = Number((v('DateTimeOriginal').match(/(18|19|20)\d{2}/) || [])[0]) || null
+  const categories = v('Categories').split('|').map((c) => c.trim()).filter(Boolean)
+  // "Videos of films from 1923" is the film's release year; DateTimeOriginal is sometimes the upload or scan date.
+  const filmYear = Number(categories.map((c) => c.match(/^Videos of (?:films )?from (\d{4})|^(?:\d{4}) films?$/)?.[1]).find(Boolean)) || null
+  const year = filmYear || Number((v('DateTimeOriginal').match(/(18|19|20)\d{2}/) || [])[0]) || null
+  const pdEvidence = categories.filter((c) => PD_REASON.test(c))
   const licenseRaw = v('LicenseUrl') || v('LicenseShortName')
-  const license = classifyLicense(licenseRaw.includes('creativecommons') || licenseRaw.includes('publicdomain') ? licenseRaw : v('LicenseShortName'), { provider: 'commons', verifiedBySource: true, year })
-  license.shortName = v('LicenseShortName')
-  const title = v('ObjectName') && !/\.(webm|ogv)$/i.test(v('ObjectName')) ? cleanName(v('ObjectName')) : cleanName(page.title)
+  const license = classifyLicense(licenseRaw.includes('creativecommons') || licenseRaw.includes('publicdomain') ? licenseRaw : v('LicenseShortName'), { provider: 'commons', verifiedBySource: true, year, pdEvidence })
+  license.shortName = license.type.startsWith('Public domain') ? license.type : v('LicenseShortName')
+  const title = tidyTitle(v('ObjectName') && !/\.(webm|ogv)$/i.test(v('ObjectName')) ? v('ObjectName') : page.title) || cleanName(page.title)
   const durationSec = Number(vi.duration) || 0
   const sources = (vi.derivatives || [])
     .map((d) => {
@@ -60,6 +96,11 @@ function toCandidate(page) {
     rightsText: v('Credit'),
     attribution: `“${title}”${artist ? ` by ${artist}` : ''}, ${license.shortName || license.type} — via Wikimedia Commons`,
     isExtract: looksLikeExtract(page.title + ' ' + title, durationSec),
+    // A film category, or the work's own category (Commons files a feature under "Category:<Title>").
+    isFilm: categories.some((c) => FILM_CAT.test(c)) || /\bfilm|movie\b/i.test(page.title)
+      || categories.some((c) => { const a = c.toLowerCase().replace(/[^a-z0-9]/g, ''), b = title.toLowerCase().replace(/[^a-z0-9]/g, ''); return b.length > 3 && a.startsWith(b) }),
+    hasCaptions: categories.some((c) => /closed captioning|subtitles/i.test(c)),
+    categories: categories.filter((c) => !/^(Videos? display resolution|Files with|Uploaded with|Videos uploaded by|WebM videos|Ogg Theora videos|Media of the day|Featured)/i.test(c)).slice(0, 20),
     sources: [...byHeight.values()].sort((a, b) => (b.height || 0) - (a.height || 0)),
     subtitles: [],
   }
@@ -84,24 +125,27 @@ export const commons = {
   verifiesLicense: true,
   hosts: ['upload.wikimedia.org', 'commons.wikimedia.org'],
 
-  async search(query = '', { page = 1, rows = 30, minMinutes = 8 } = {}) {
+  presets: Object.entries(PRESETS).map(([id, p]) => ({ id, label: p.label })),
+
+  async search(query = '', { page = 1, rows = 30, minMinutes = 8, preset } = {}) {
     const term = query.replace(/[^\p{L}\p{N}\s'-]/gu, ' ').trim()
-    const srsearch = `filetype:video ${term || 'film'} -trailer -teaser -excerpt`
+    const base = PRESETS[preset]?.search
+    const srsearch = base ? `${base} ${term} -trailer -teaser -excerpt`.replace(/\s+/g, ' ') : `filetype:video ${term || 'film'} -trailer -teaser -excerpt`
     const params = new URLSearchParams({
       action: 'query', format: 'json', generator: 'search', gsrnamespace: '6', gsrsearch: srsearch,
       gsrlimit: String(Math.min(rows, 50)), gsroffset: String((page - 1) * rows), prop: 'videoinfo', viprop: VI,
-      viextmetadatafilter: META, iiurlwidth: '640',
+      viextmetadatafilter: META, viurlwidth: '640',
     })
     const data = await fetchJson(`${API}?${params}`, { ttl: 30 * 60_000 })
     const pages = Object.values(data.query?.pages || {}).sort((a, b) => a.index - b.index)
     const results = pages.map(toCandidate).filter(Boolean)
       .map((c) => ({ ...c, isExtract: c.isExtract || looksLikeExtract(c.title, c.durationSec, minMinutes) }))
-    return { total: data.query?.searchinfo?.totalhits ?? results.length, results }
+    return { total: data.query?.searchinfo?.totalhits ?? results.length, results, hasMore: Boolean(data.continue) }
   },
 
   async get(fileTitle) {
     if (!/^File:[^#<>[\]|{}]{1,240}$/.test(fileTitle)) throw Object.assign(new Error('Invalid Commons file title'), { status: 400 })
-    const params = new URLSearchParams({ action: 'query', format: 'json', titles: fileTitle, prop: 'videoinfo', viprop: VI, viextmetadatafilter: META })
+    const params = new URLSearchParams({ action: 'query', format: 'json', titles: fileTitle, prop: 'videoinfo', viprop: VI, viextmetadatafilter: META, viurlwidth: '640' })
     const data = await fetchJson(`${API}?${params}`, { ttl: 30 * 60_000 })
     const page = Object.values(data.query?.pages || {})[0]
     if (!page || page.missing !== undefined) throw Object.assign(new Error('File not found on Wikimedia Commons'), { status: 404 })

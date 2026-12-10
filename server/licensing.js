@@ -6,7 +6,9 @@ const NOW = new Date().getFullYear()
 
 /**
  * @param {string} licenseUrl       license URL / short name as published by the source
- * @param {{ provider, verifiedBySource?: boolean, year?: number }} ctx
+ * @param {{ provider, verifiedBySource?: boolean, year?: number, pdEvidence?: string[] }} ctx
+ *   pdEvidence: the public-domain rationale recorded by a reviewing source (e.g. the Commons category
+ *   "PD US expired" added by {{PD-US-expired}}). Only a source that reviews licences can supply it.
  */
 export function classifyLicense(licenseUrl, ctx = {}) {
   const raw = String(licenseUrl || '').trim()
@@ -54,9 +56,33 @@ export function classifyLicense(licenseUrl, ctx = {}) {
   if (ctx.verifiedBySource && out.type !== 'Public domain (declared)') out.verification = 'license-verified'
   else out.verification = 'declared'
 
+  // Public domain with a reviewed rationale. Wikimedia Commons only keeps files that are public domain in
+  // the US *and* the country of origin, and the template names the legal basis. We still require the
+  // configured territory's own term to have run out before treating it as cleared.
+  const pd = out.type === 'Public domain (declared)'
+  const evidence = (ctx.pdEvidence || []).filter(Boolean)
+  if (pd && ctx.verifiedBySource && evidence.length) {
+    out.type = `Public domain (${evidence[0]})`
+    out.pdEvidence = evidence
+    out.reasons = [`Source-reviewed public-domain rationale: ${evidence.join(', ')}.`]
+    const t = config.territory
+    const termOk = t === 'US' || (ctx.year && ctx.year <= NOW - (t === 'AE' ? 51 : 96))
+    if (termOk) {
+      out.verification = 'license-verified'
+      out.territories = t === 'US' ? 'US' : `US,${t}`
+    } else {
+      out.reasons.push(ctx.year ? `Released ${ctx.year}: the term in ${t} may not have expired yet — needs review.` : `Release year unknown — the term in ${t} can't be screened.`)
+    }
+  }
+
   // Territory screening for the configured streaming territory.
   const t = config.territory
-  if (out.territories === 'WORLDWIDE') {
+  if (out.verification === 'license-verified' && out.pdEvidence) {
+    out.territoryNote = t === 'AE'
+      ? `UAE (Federal Decree-Law 38/2021): audiovisual works are protected for 50 years from first publication. Released ${ctx.year}, so that term has ended; Wikimedia Commons reviewed the US/origin public-domain basis (${out.pdEvidence[0]}).`
+      : t === 'US' ? `US public domain: ${out.pdEvidence[0]} (reviewed on Wikimedia Commons).`
+      : `Released ${ctx.year} (over 95 years ago) and public domain in the US (${out.pdEvidence[0]}); confirm for ${t} if in doubt.`
+  } else if (out.territories === 'WORLDWIDE') {
     out.territoryNote = `Licence grants worldwide rights, including ${t}.`
   } else if (t === 'US') {
     out.territoryNote = ctx.year && ctx.year < NOW - 95
@@ -74,6 +100,16 @@ export function classifyLicense(licenseUrl, ctx = {}) {
 
 /** Titles that look like trailers, teasers or clips must never be presented as full movies. */
 export function looksLikeExtract(title = '', durationSec = 0, minMinutes = 8) {
-  if (/\b(trailer|teaser|excerpt|extract|clip|preview|promo|sneak peek|making of|behind the scenes)\b/i.test(title)) return true
+  if (/\b(trailer|teaser|excerpt|extract|clip|preview|promo|sneak peek|making of|behind the scenes|scene from|highlights|reel|fragment|outtakes?|(?:part|reel|chapter) \d+ of \d+)\b/i.test(title)) return true
   return durationSec > 0 && durationSec < minMinutes * 60
+}
+
+/** Feature-length threshold used by AMPAS, AFI and the BFI. */
+export const FEATURE_MINUTES = 40
+
+/** What a video is, from its title and length: 'feature' | 'short' | 'extract'. */
+export function workKind(title, durationSec) {
+  if (looksLikeExtract(title, 0)) return 'extract'
+  if (!durationSec) return 'unknown'
+  return durationSec >= FEATURE_MINUTES * 60 ? 'feature' : 'short'
 }

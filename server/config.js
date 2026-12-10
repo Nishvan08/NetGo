@@ -5,10 +5,13 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 
 const root = path.resolve(import.meta.dirname, '..')
+// Variables already set by the host (Docker, Render, the shell) take precedence over .env files.
+const preset = { ...process.env }
 for (const f of ['.env', '.env.local']) {
   const p = path.join(root, f)
   if (fs.existsSync(p)) { try { process.loadEnvFile(p) } catch { /* ignore malformed */ } }
 }
+Object.assign(process.env, preset)
 
 const env = process.env
 export const config = {

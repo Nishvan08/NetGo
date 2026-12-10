@@ -1,0 +1,29 @@
+# Render Blueprint — one Node web service (API + built app) with a persistent disk for the SQLite library.
+# Static hosts (GitHub Pages, Netlify/Vercel static) can't run NetGo: playback, TMDB and admin need the server.
+services:
+  - type: web
+    name: netgo
+    runtime: node
+    plan: starter            # persistent disks need a paid instance
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    disk:
+      name: netgo-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: DATABASE_PATH
+        value: /var/data/netgo.db
+      - key: STREAM_TERRITORY
+        value: AE
+      - key: TMDB_REGION
+        value: US
+      - key: TMDB_READ_TOKEN
+        sync: false            # set in the Render dashboard
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true

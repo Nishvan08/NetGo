@@ -17,14 +17,32 @@ const parseLen = (v) => {
 const dl = (id, name) => `https://archive.org/download/${encodeURIComponent(id)}/${name.split('/').map(encodeURIComponent).join('/')}`
 const ID_RE = /^[A-Za-z0-9._-]{1,120}$/
 
+// Discovery presets: curated Internet Archive film collections. Licences there are set by the uploader,
+// so everything found here is "declared" and needs an admin's approval before it streams.
+export const PRESETS = {
+  'feature-films': { label: 'Feature Films collection', collections: ['feature_films'] },
+  'silent': { label: 'Silent Films', collections: ['silent_films'] },
+  'noir': { label: 'Film Noir', collections: ['film_noir'] },
+  'scifi-horror': { label: 'Sci-Fi / Horror', collections: ['sci-fi_horror'] },
+  'comedy': { label: 'Comedy Films', collections: ['comedy_films'] },
+  'animation': { label: 'Animation & Cartoons', collections: ['animationandcartoons'] },
+  'documentary': { label: 'Documentaries', collections: ['documentaries'] },
+  'classic-tv': { label: 'Classic TV', collections: ['classic_tv'] },
+  'cc-films': { label: 'Creative Commons films (Community Video)', collections: ['opensource_movies'], extra: 'licenseurl:*creativecommons* AND (subject:(film OR movie OR feature OR documentary) OR title:(film OR movie))' },
+}
+
 export const archive = {
   id: 'archive',
   name: 'Internet Archive',
   verifiesLicense: false,
   hosts: ['archive.org'],
 
-  async search(query = '', { page = 1, rows = 30, licensedOnly = true } = {}) {
-    const parts = [`mediatype:movies`, `collection:(${COLLECTIONS.join(' OR ')})`]
+  presets: Object.entries(PRESETS).map(([id, p]) => ({ id, label: p.label })),
+
+  async search(query = '', { page = 1, rows = 30, licensedOnly = true, preset } = {}) {
+    const pr = PRESETS[preset]
+    const parts = [`mediatype:movies`, `collection:(${(pr?.collections || COLLECTIONS).join(' OR ')})`]
+    if (pr?.extra) parts.push(`(${pr.extra})`)
     if (licensedOnly) parts.push('licenseurl:(*publicdomain* OR *creativecommons*)')
     const term = query.replace(/[^\p{L}\p{N}\s'-]/gu, ' ').trim()
     if (term) parts.push(`(title:(${term}) OR subject:(${term}) OR creator:(${term}))`)
@@ -33,6 +51,7 @@ export const archive = {
     params.append('sort[]', 'downloads desc')
     const data = await fetchJson(`https://archive.org/advancedsearch.php?${params}`, { ttl: 30 * 60_000 })
     return {
+      hasMore: page * Math.min(rows, 50) < data.response.numFound,
       total: data.response.numFound,
       results: data.response.docs.map((d) => {
         const year = Number(String(d.year || '').slice(0, 4)) || null

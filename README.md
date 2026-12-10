@@ -8,7 +8,7 @@ A personal streaming platform: a cinematic React interface (Vite, Tailwind CSS v
 
 ## Run it
 
-Requirements: Node.js **22.13+** (uses the built-in `node:sqlite`; Node 24 recommended).
+Requirements: Node.js **22.15+** (uses the built-in `node:sqlite`; Node 24 recommended).
 
 ```bash
 npm install
@@ -36,22 +36,40 @@ npm start                 # serves dist/ and /api on $PORT (default 8787)
 | `STREAM_TERRITORY` | no (= region) | Country you stream in, used for licence screening (e.g. `AE`). |
 | `ADMIN_PASSWORD` | to use `/admin` | 8+ characters. Admin is disabled when unset. |
 | `SESSION_SECRET` | recommended | Signs admin sessions. If unset, a random one is used and sessions end on restart. |
-| `PORT` / `DATABASE_PATH` / `ALLOWED_ORIGINS` / `CONTACT_URL` | no | Port, SQLite file (default `data/netgo.db`), extra CORS origins, contact for API User-Agent. |
+| `CONTACT_URL` | recommended | A web page or email of yours, sent in the User-Agent. Wikimedia throttles anonymous clients much harder. |
+| `PORT` / `DATABASE_PATH` / `ALLOWED_ORIGINS` / `AUTO_SEED` | no | Port, SQLite file (default `data/netgo.db`), extra CORS origins, `false` to skip importing the manifest into an empty database. |
 
 Only variables starting with `VITE_PUBLIC_` can reach the browser bundle (`vite.config.js`), so secrets can't leak into it by accident.
 
 ## Adding content (`/admin`)
 
-1. Open **Account → Content source → Open content manager** (or go to `/admin`) and sign in with `ADMIN_PASSWORD`.
-2. **Discover**: search Wikimedia Commons or the Internet Archive. Each result shows its licence, a territory note, duration, and whether it looks like a trailer or clip.
-3. **Review**: preview the file, check that the source is reachable, read the licence and rights statement, choose the video file and subtitles, and match it to TMDB (or import it as a TV episode).
-4. **Import**:
-   - **CC BY / BY-SA / CC0 on Wikimedia Commons** are machine-verified and published immediately.
-   - **Internet Archive uploads and any "public domain" claim** are uploader-declared. They are imported as **drafts** and only stream once you approve them with a written rights note.
-   - Items with no licence, an unrecognised licence, or that are trailers or clips **cannot be imported** as movies.
-5. **Library**: edit metadata, link or unlink TMDB, approve or reject rights, set skip-intro and credits markers, add subtitles (by URL on an allowed host, or upload `.srt`/`.vtt`), recheck availability, unpublish, or remove.
+Open **Account → Content source → Open content manager** (or go to `/admin`) and sign in with `ADMIN_PASSWORD`.
 
-Licence screening is a tool, not legal advice. Public-domain status differs by country: for the UAE (Federal Decree-Law 38/2021) audiovisual works are generally protected for 50 years from publication, so a US public-domain film can still be protected there.
+**Bulk import** (the fastest way to grow the catalogue):
+
+1. Pick a source and a collection, e.g. *Wikimedia Commons → Public domain — US copyright not renewed*. Set a minimum length (40 min = feature length) and a limit, then **Scan**.
+2. Each result is screened and labelled: **Verified** (will publish), **Needs approval**, **Duplicate** (already in the library, or a weaker upload of the same film in this scan), **Too short** (shorts, serial chapters), **Trailer / clip**, **Not a film**, or **Rights unclear**.
+3. **Import** the selection. For each title the server re-reads the source, rechecks the exact duration and licence, checks the video is reachable, matches TMDB only when title and year agree, attaches all subtitles the source has, and imports it. Progress, and why anything was skipped or failed, is shown live and kept in **Import log**.
+
+| Source | Licence status on import |
+|---|---|
+| Wikimedia Commons, CC BY / BY-SA / CC0 | verified → published |
+| Wikimedia Commons, public domain with a recorded rationale (`{{PD-US-expired}}`, `{{PD-US-not renewed}}`, `{{PD-US-no notice}}`, `{{PD-USGov}}`…) **and** released long enough ago that the `STREAM_TERRITORY` term has also ended (UAE: 50 years) | verified → published |
+| Wikimedia Commons, any other public-domain claim | needs approval → draft |
+| Internet Archive (any licence) | needs approval → draft (only if you tick “also import drafts”) |
+| No licence, unrecognised licence, trailers and clips | not importable |
+
+**Approvals**: lists every draft with its source page and territory note. Select several and approve them together with one written rights note. Nothing is approved automatically.
+
+**Discover / Library**: single-title review and import, editing metadata, linking TMDB, intro/credits markers, subtitles, availability rechecks, unpublish, remove.
+
+Licence screening is a tool, not legal advice. Public-domain status differs by country: for the UAE (Federal Decree-Law 38/2021) audiovisual works are generally protected for 50 years from publication, so a US public-domain film can still be protected there; NetGo only auto-verifies public-domain films released before that window.
+
+**Moving the library to another server.** The live library is the SQLite file (not in git). `catalog/library.json` is a manifest of it: source IDs, TMDB links, your approvals with their rights notes, intro/credits markers and extra subtitles. Update it with `npm run library:export` (or download it from `/api/admin/manifest`) and commit it. A server that starts with an empty database imports the manifest automatically in the background (set `AUTO_SEED=false` to stop that); `npm run seed` does the same by hand. Every entry is re-fetched from its source and re-checked, so approvals only carry over for items you approved. `npm run seed:catalogue` additionally runs every Commons bulk preset.
+
+## Watch progress and sync
+
+Profiles, Continue Watching, Recently Watched, My List and ratings are kept in the browser **and** on the NetGo server. Each browser gets a random sync code (Account → Sync & backup); only its SHA-256 hash is stored server-side. Enter the code on another device, or after moving NetGo to a new domain, to continue where you left off. Device-specific settings (subtitle style, autoplay) stay on each device. When the same profile changes on two devices, the most recent change wins.
 
 ## Architecture
 
@@ -65,6 +83,10 @@ server/
   tmdb.js         TMDB proxy (allowlisted read-only endpoints) and metadata mapping
   http.js         outbound fetch: timeouts, TTL cache, per-host throttling, encoding detection
   auth.js         admin password → signed session token, login rate limit
+  bulk.js         bulk scan/import jobs, duplicate detection, bulk approval, import log
+  manifest.js     portable library manifest (catalog/library.json) export/import
+  sync.js         viewing-state sync (profiles, progress, history) keyed by a sync code
+  cache.js        cached, gzipped library listing
   providers/      archive.js, commons.js, index.js (registry + media host allowlist)
 src/
   lib/api.js      client for /api (status, library, playback)
@@ -87,14 +109,20 @@ Play/pause, ±10 s, seek with buffered range and hover time, volume and mute, fu
 
 ## Deploy
 
-**Docker** (any container host):
+NetGo needs a **Node server** (it plays nothing without `/api`) and **persistent disk** for `data/netgo.db`. Static hosting (GitHub Pages, Netlify/Vercel static) can only serve the UI, which then falls back to the demo catalogue.
+
+**Render** (blueprint included): push the repo, create a Blueprint from `render.yaml`, then set `TMDB_READ_TOKEN` and `ADMIN_PASSWORD` in the dashboard. It provisions a 1 GB disk at `/var/data` (requires a paid instance; free instances have no disk). On first start the empty disk is filled from `catalog/library.json` automatically.
+
+**Docker** (any container host, e.g. Fly.io, Railway, a VPS):
 
 ```bash
 docker build -t netgo .
 docker run -p 8080:8080 --env-file .env -v netgo-data:/app/data netgo
 ```
 
-**Node host** (Render, Railway, Fly.io, a VPS): build with `npm ci && npm run build`, start with `npm start`. Set the env vars above. Mount persistent storage at `data/` (or point `DATABASE_PATH` at one), otherwise the library resets on redeploy. Run `npm run seed` once on a new deployment. Serve over HTTPS. If the frontend is hosted on a different origin, add it to `ALLOWED_ORIGINS`.
+**Plain Node host**: `npm ci && npm run build`, then `npm start`. Set the env vars above and point `DATABASE_PATH` at persistent storage. Serve over HTTPS. Host environment variables override values in `.env`.
+
+Set `CONTACT_URL` (a URL or email where source operators can reach you) — Wikimedia asks automated clients to identify themselves and throttles anonymous ones harder, which slows bulk imports.
 
 `npm start` passes `--use-system-ca` so Node trusts the OS certificate store. This is needed on machines where antivirus or a corporate proxy inspects HTTPS.
 

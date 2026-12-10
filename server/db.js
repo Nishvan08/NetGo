@@ -101,6 +101,14 @@ CREATE TABLE IF NOT EXISTS subtitles (
 );
 `)
 
+// Lookups by parent row (title → media, media → sources/subtitles, title → status) on every request.
+db.exec(`
+CREATE INDEX IF NOT EXISTS media_title ON media(title_id, episode_id);
+CREATE INDEX IF NOT EXISTS sources_media ON sources(media_id, height);
+CREATE INDEX IF NOT EXISTS subtitles_media ON subtitles(media_id);
+CREATE INDEX IF NOT EXISTS titles_status ON titles(status, updated_at);
+`)
+
 export const tx = (fn) => {
   db.exec('BEGIN')
   try { const r = fn(); db.exec('COMMIT'); return r } catch (e) { db.exec('ROLLBACK'); throw e }

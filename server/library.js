@@ -4,6 +4,7 @@ import { provider, isAllowedMediaUrl } from './providers/index.js'
 import { probeMedia, fetchText, TtlCache, UpstreamError } from './http.js'
 import { tmdbMetadata, tmdbSeason } from './tmdb.js'
 import { tmdbConfigured } from './config.js'
+import { invalidateLibrary } from './cache.js'
 
 const RECHECK_MS = 30 * 60_000
 const MIME = { mp4: 'video/mp4', webm: 'video/webm', ogg: 'video/ogg', hls: 'application/vnd.apple.mpegurl', dash: 'application/dash+xml' }
@@ -77,11 +78,13 @@ export async function checkMedia(m, { force = false } = {}) {
   const sources = q.sources(m.id).filter((s) => isAllowedMediaUrl(s.url))
   let ok = false, error = sources.length ? null : 'No playable sources stored'
   for (const s of sources.slice(0, 3)) {
-    const r = await probeMedia(s.url)
+    const r = await probeMedia(s.url, { retries: 0 })
+    if (r.rateLimited) return m.availability !== 'unavailable' // inconclusive: keep the last known state
     if (r.ok) { ok = true; error = null; break }
     error = r.error
   }
   db.prepare("UPDATE media SET availability = ?, last_checked = datetime('now'), check_error = ? WHERE id = ?").run(ok ? 'available' : 'unavailable', error, m.id)
+  if ((m.availability === 'unavailable') !== !ok) invalidateLibrary()
   return ok
 }
 
@@ -102,7 +105,10 @@ export async function resolvePlayback(itemId, { season, episode, admin = false }
   if (!m) throw err('No licensed video is attached to this ' + (ep ? 'episode' : 'title') + '.', 404, 'NO_MEDIA')
   if (!isCleared(m) && !admin) throw err('The rights for this video haven’t been approved yet.', 403, 'RIGHTS_PENDING')
 
-  const ok = await checkMedia(m)
+  // Known-good sources play immediately and are re-checked in the background; only unknown or
+  // previously failing sources are probed before answering.
+  let ok
+  if (m.availability === 'available') { ok = true; checkMedia(m).catch(() => {}) } else ok = await checkMedia(m)
   const fresh = q.media(m.id)
   const sources = q.sources(m.id).filter((s) => isAllowedMediaUrl(s.url)).map((s) => ({ url: s.url, format: s.format, mime: MIME[s.format], height: s.height, label: s.height ? `${s.height}p` : s.label }))
   let type = sources.some((s) => s.format === 'hls') ? 'hls' : 'file'
@@ -236,6 +242,7 @@ export async function importCandidate(input) {
 
     const cleared = verification !== 'declared'
     if (cleared) db.prepare("UPDATE titles SET status = 'published', updated_at = datetime('now') WHERE id = ?").run(titleId)
+    invalidateLibrary()
     return { titleId, mediaId, episodeId, verification, status: q.title(titleId).status }
   })
 }
@@ -246,7 +253,7 @@ export function refreshTitleStatus(titleId) {
   if (!t) return
   const anyCleared = media.some(isCleared)
   const next = !media.length ? 'draft' : anyCleared ? (media.filter(isCleared).every((m) => m.availability === 'unavailable') ? 'unavailable' : 'published') : 'draft'
-  if (t.status !== next) db.prepare("UPDATE titles SET status = ?, updated_at = datetime('now') WHERE id = ?").run(next, titleId)
+  if (t.status !== next) { db.prepare("UPDATE titles SET status = ?, updated_at = datetime('now') WHERE id = ?").run(next, titleId); invalidateLibrary() }
 }
 
 export function adminTitle(id) {

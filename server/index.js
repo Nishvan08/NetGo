@@ -9,6 +9,10 @@ import { db, q, isCleared } from './db.js'
 import { tmdb, suggestMatches, tmdbMetadata } from './tmdb.js'
 import { providers, provider, isAllowedMediaUrl } from './providers/index.js'
 import { listPublished, findTitle, publicItem, resolvePlayback, subtitleVtt, importCandidate, adminTitle, checkMedia, refreshTitleStatus, validateSubtitleUrl, languageLabel } from './library.js'
+import { cachedLibrary, invalidateLibrary } from './cache.js'
+import { exportManifest, importManifest, MANIFEST_PATH } from './manifest.js'
+import { createSync, getSync, putSync, syncLimiter } from './sync.js'
+import { startScan, startImport, getJob, listJobs, cancelJob, bulkApprove, importReport } from './bulk.js'
 import { adminEnabled, checkPassword, issueToken, requireAdmin, loginLimiter, isAdminRequest } from './auth.js'
 
 const app = express()
@@ -31,7 +35,7 @@ app.use((req, res, next) => {
 app.use('/api', (req, res, next) => {
   const origin = req.get('origin')
   if (origin && config.allowedOrigins.includes(origin)) {
-    res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE' })
+    res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE' })
   }
   if (req.method === 'OPTIONS') return res.sendStatus(origin && config.allowedOrigins.includes(origin) ? 204 : 403)
   next()
@@ -51,8 +55,15 @@ app.get(/^\/api\/tmdb(\/.*)$/, wrap(async (req, res) => {
   res.set('Cache-Control', 'public, max-age=600').json(data)
 }))
 
+// The listing is cached in memory (rebuilt only after a library change) and kept small: cards and search
+// need names, not full cast lists; the details view fetches /api/library/:id.
+const listItem = (i) => ({ ...i, overview: i.overview.length > 320 ? i.overview.slice(0, 317) + '…' : i.overview, cast: i.cast.slice(0, 6).map((c) => ({ name: c.name })) })
 app.get('/api/library', (req, res) => {
-  res.set('Cache-Control', 'no-cache').json({ items: listPublished() })
+  const lib = cachedLibrary(() => listPublished().map(listItem))
+  res.set({ 'Cache-Control': 'no-cache', ETag: lib.etag, Vary: 'Accept-Encoding', 'Content-Type': 'application/json; charset=utf-8' })
+  if (req.get('if-none-match') === lib.etag) return res.status(304).end()
+  if (/\bgzip\b/.test(req.get('accept-encoding') || '')) return res.set('Content-Encoding', 'gzip').end(lib.gzip)
+  res.end(lib.json)
 })
 
 app.get('/api/library/:id', (req, res) => {
@@ -76,6 +87,12 @@ app.get('/api/subtitles/:id.vtt', wrap(async (req, res) => {
 }))
 
 // ── admin ─────────────────────────────────────────────────────────────────
+// ── viewing-state sync (no accounts; the sync code is the credential) ─────
+app.use('/api/sync', syncLimiter)
+app.post('/api/sync', (req, res) => res.status(201).json(createSync()))
+app.get('/api/sync/state', (req, res) => res.set('Cache-Control', 'no-store').json(getSync(req)))
+app.put('/api/sync/state', (req, res) => res.json(putSync(req)))
+
 app.post('/api/admin/login', loginLimiter, (req, res) => {
   if (!adminEnabled()) return res.status(503).json({ error: 'Admin is disabled. Set ADMIN_PASSWORD (8+ characters) in .env and restart the server.' })
   if (!checkPassword(req.body?.password)) return res.status(401).json({ error: 'Wrong password' })
@@ -84,10 +101,19 @@ app.post('/api/admin/login', loginLimiter, (req, res) => {
 
 const admin = express.Router()
 admin.use(requireAdmin)
+// Any successful admin write may change what is published.
+admin.use((req, res, next) => { if (req.method !== 'GET') res.on('finish', () => { if (res.statusCode < 400) invalidateLibrary() }); next() })
+
+// Portable library manifest (see server/manifest.js) — download it to rebuild this library elsewhere.
+admin.get('/manifest', (req, res) => res.set('Content-Disposition', 'attachment; filename="library.json"').json(exportManifest()))
+
+admin.get('/providers', (req, res) => {
+  res.json({ contactSet: Boolean(process.env.CONTACT_URL), providers: Object.values(providers).map((p) => ({ id: p.id, name: p.name, verifiesLicense: p.verifiesLicense, presets: p.presets || [] })) })
+})
 
 admin.get('/discover', wrap(async (req, res) => {
   const p = provider(String(req.query.provider || 'archive'))
-  const data = await p.search(String(req.query.q || '').slice(0, 120), { page: Math.max(1, int(req.query.page, 1)), rows: 24 })
+  const data = await p.search(String(req.query.q || '').slice(0, 120), { page: Math.max(1, int(req.query.page, 1)), rows: 24, preset: req.query.preset ? String(req.query.preset) : undefined })
   const imported = new Set(db.prepare('SELECT provider, external_id FROM media').all().map((m) => `${m.provider}:${m.external_id.split('#')[0]}`))
   data.results = data.results.map((r) => ({ ...r, imported: imported.has(`${r.provider}:${r.externalId}`) }))
   res.json(data)
@@ -121,6 +147,36 @@ admin.post('/import', wrap(async (req, res) => {
   })
   res.status(201).json({ ...r, title: adminTitle(r.titleId) })
 }))
+
+// ── bulk discovery / import ───────────────────────────────────────────────
+const clamp = (v, lo, hi, d) => Math.min(hi, Math.max(lo, int(v, d)))
+admin.post('/bulk/scan', (req, res) => {
+  const b = req.body || {}
+  const p = provider(String(b.provider || 'commons'))
+  if (b.preset && !(p.presets || []).some((x) => x.id === b.preset)) return res.status(400).json({ error: 'Unknown preset' })
+  res.status(202).json(startScan({
+    providerId: p.id, preset: b.preset || undefined, query: String(b.q || '').slice(0, 120),
+    minMinutes: clamp(b.minMinutes, 1, 240, 40), limit: clamp(b.limit, 1, 500, 100), maxPages: clamp(b.maxPages, 1, 40, 10), requireFilm: b.requireFilm !== false,
+  }))
+})
+admin.post('/bulk/import', (req, res) => {
+  const b = req.body || {}
+  if (!Array.isArray(b.items) || !b.items.length) return res.status(400).json({ error: 'Choose at least one item' })
+  for (const i of b.items) provider(String(i.provider))
+  res.status(202).json(startImport({ items: b.items, minMinutes: clamp(b.minMinutes, 1, 240, 40), importDeclared: b.importDeclared === true, matchTmdb: b.matchTmdb !== false, requireFilm: b.requireFilm !== false }))
+})
+admin.get('/bulk/jobs', (req, res) => res.json({ jobs: listJobs() }))
+admin.get('/bulk/jobs/:id', (req, res) => { const j = getJob(String(req.params.id)); j ? res.json(j) : res.status(404).json({ error: 'Job not found' }) })
+admin.post('/bulk/jobs/:id/cancel', (req, res) => { const j = cancelJob(String(req.params.id)); j ? res.json(j) : res.status(404).json({ error: 'Job not found' }) })
+admin.post('/bulk/approve', (req, res) => res.json(bulkApprove(req.body?.mediaIds, req.body?.rightsNotes)))
+admin.get('/bulk/report', (req, res) => {
+  const outcome = ['imported', 'draft', 'skipped', 'failed'].includes(req.query.outcome) ? req.query.outcome : undefined
+  res.json({ entries: importReport({ outcome, limit: clamp(req.query.limit, 1, 1000, 200), history: req.query.history === '1' }) })
+})
+admin.get('/pending', (req, res) => {
+  res.json({ media: db.prepare(`SELECT m.id, m.title_id, t.title, t.year, t.poster, m.provider, m.page_url, m.license_type, m.territory_note, m.rights_notes, m.duration_sec
+    FROM media m JOIN titles t ON t.id = m.title_id WHERE m.verification = 'declared' ORDER BY t.title`).all() })
+})
 
 admin.get('/titles', (req, res) => {
   const rows = q.titles().map((t) => {
@@ -258,4 +314,12 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 
 app.listen(config.port, () => {
   console.log(`NetGo API on http://localhost:${config.port}  (TMDB ${tmdbConfigured() ? 'on' : 'off'}, territory ${config.territory}, admin ${adminEnabled() ? 'on' : 'off — set ADMIN_PASSWORD'})`)
+  // A fresh deployment (empty database) rebuilds the library from catalog/library.json in the background.
+  const empty = !db.prepare('SELECT 1 FROM media LIMIT 1').get()
+  if (empty && process.env.AUTO_SEED !== 'false' && fs.existsSync(MANIFEST_PATH)) {
+    console.log('Library is empty — importing catalog/library.json in the background…')
+    importManifest(MANIFEST_PATH, { log: () => {} })
+      .then((r) => console.log(`Library import finished: ${r.imported} imported, ${r.skipped} skipped, ${r.failed} failed.`))
+      .catch((e) => console.error('Library import failed:', e.message))
+  }
 })
