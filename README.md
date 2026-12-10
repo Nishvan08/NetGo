@@ -1,68 +1,103 @@
 # NetGo
 
-A dark, cinematic streaming web app built with React, Vite, Tailwind CSS v4, Lucide icons and hls.js. It has its own branding and copies no logos or assets from existing services.
+A personal streaming platform: a cinematic React interface (Vite, Tailwind CSS v4, Lucide, hls.js) on top of a small Node server that keeps a library of **legally streamable** films and episodes, with real playback, subtitles and per-title licence records.
+
+- **Metadata** (titles, artwork, cast, ratings, trailers, where-to-watch) comes from **TMDB**, through the server.
+- **Video** comes only from the NetGo library: public-domain and openly licensed works from the **Internet Archive**, **Wikimedia Commons** and the **Blender Foundation**, each with its licence, attribution and verification status stored.
+- Titles that aren't in the library still show details and trailers, but **never play a substitute video**.
 
 ## Run it
 
+Requirements: Node.js **22.13+** (uses the built-in `node:sqlite`; Node 24 recommended).
+
 ```bash
 npm install
-npm run dev        # http://localhost:5173
-npm run build      # production build in dist/
+cp .env.example .env      # then fill it in (see below)
+npm run dev               # web on http://localhost:5173, API on http://localhost:8787
 ```
 
-## Connect TMDB (real movie & TV data)
+`npm run dev` starts both processes; Vite proxies `/api` to the server.
 
-Without credentials, NetGo runs on its built-in **demo catalog**. Every title in it is original, the artwork comes from picsum.photos (Unsplash license) and NetGo draws its own title lettering on top.
+To fill an empty library with the verified starter titles (*Tears of Steel*, *Sintel*, *Big Buck Bunny*, *Elephants Dream* and the *Caminandes* series, with their Commons subtitles), run `npm run seed`. It skips anything already imported.
 
-To use real metadata and artwork:
+Production (one process, one port):
 
-1. Create a free key at <https://www.themoviedb.org/settings/api>.
-2. Copy `.env.example` to `.env.local`.
-3. Set **`VITE_TMDB_READ_TOKEN`** (v4 read access token, preferred) **or** `VITE_TMDB_API_KEY` (v3 key).
-4. Restart `npm run dev`.
+```bash
+npm run build
+npm start                 # serves dist/ and /api on $PORT (default 8787)
+```
 
-The TMDB integration is in `src/lib/tmdb.js`. If TMDB rejects the key, the app shows a notice and falls back to the demo catalog. TMDB's terms require the attribution that the footer shows.
+## Configuration (`.env`, server-side only)
 
-## Video playback
+| Variable | Required | Purpose |
+|---|---|---|
+| `TMDB_READ_TOKEN` or `TMDB_API_KEY` | for real metadata | TMDB credential. Never sent to the browser. Without it, the demo catalogue is shown. |
+| `TMDB_REGION` | no (`US`) | Region for certifications and watch providers. |
+| `STREAM_TERRITORY` | no (= region) | Country you stream in, used for licence screening (e.g. `AE`). |
+| `ADMIN_PASSWORD` | to use `/admin` | 8+ characters. Admin is disabled when unset. |
+| `SESSION_SECRET` | recommended | Signs admin sessions. If unset, a random one is used and sessions end on restart. |
+| `PORT` / `DATABASE_PATH` / `ALLOWED_ORIGINS` / `CONTACT_URL` | no | Port, SQLite file (default `data/netgo.db`), extra CORS origins, contact for API User-Agent. |
 
-All streams are resolved in **`src/lib/streams.js` → `resolveStream()`**. That function is the only place the player connects to a streaming backend. Out of the box it plays legally hosted HLS streams of the Blender Foundation open films *Big Buck Bunny* and *Tears of Steel* (CC‑BY). Users can also enter their own licensed `.m3u8`/`.mp4` URL under **Account → Playback**.
+Only variables starting with `VITE_PUBLIC_` can reach the browser bundle (`vite.config.js`), so secrets can't leak into it by accident.
 
-To connect a licensed backend, make `resolveStream` call your entitlement or manifest API and return `{ url, type, label, drm?, subtitles? }`.
+## Adding content (`/admin`)
 
-Player features:
-- play/pause, ±10 s, volume and mute
-- seek bar with buffered range and time on hover
-- fullscreen and playback speed
-- real HLS quality levels (Auto plus each resolution)
-- subtitle tracks, including loading your own `.vtt`, and subtitle appearance settings
-- episodes panel, next episode, and an auto-next countdown
-- resume from where you stopped
-- keyboard shortcuts (Space/K, ←/→, ↑/↓, M, F, C, N, Esc)
-- error recovery and a "Report" option
+1. Open **Account → Content source → Open content manager** (or go to `/admin`) and sign in with `ADMIN_PASSWORD`.
+2. **Discover**: search Wikimedia Commons or the Internet Archive. Each result shows its licence, a territory note, duration, and whether it looks like a trailer or clip.
+3. **Review**: preview the file, check that the source is reachable, read the licence and rights statement, choose the video file and subtitles, and match it to TMDB (or import it as a TV episode).
+4. **Import**:
+   - **CC BY / BY-SA / CC0 on Wikimedia Commons** are machine-verified and published immediately.
+   - **Internet Archive uploads and any "public domain" claim** are uploader-declared. They are imported as **drafts** and only stream once you approve them with a written rights note.
+   - Items with no licence, an unrecognised licence, or that are trailers or clips **cannot be imported** as movies.
+5. **Library**: edit metadata, link or unlink TMDB, approve or reject rights, set skip-intro and credits markers, add subtitles (by URL on an allowed host, or upload `.srt`/`.vtt`), recheck availability, unpublish, or remove.
 
-## Features
+Licence screening is a tool, not legal advice. Public-domain status differs by country: for the UAE (Federal Decree-Law 38/2021) audiovisual works are generally protected for 50 years from publication, so a US public-domain film can still be protected there.
 
-- **Profiles:** a "Who's watching?" screen with add, edit and delete; avatars; Kids profiles; maturity limits; the last profile used is remembered.
-- **Navigation:** Home, Shows, Movies, Anime, Games, New & Popular, My NetGo and a More menu; search; notifications; a profile menu with Account Settings, Favorites, Downloads, Help Center and Report an Issue. Phones get a bottom tab bar and category chips.
-- **Home:** an inset hero card with a muted preview, logo or title, genres and runtime, age rating, and Play / Info / My List buttons. Below it are carousels: Continue Watching, Top‑10 rows with numbers, Trending, Coming Soon (with reminders), Everyone's Watching, Games and more.
-- **Cards:** a hover preview showing play, My List, like/love, match %, rating, year and genres, plus "Recently added" and "Top 10" badges.
-- **Details modal** (`?title=<id>`, so it can be linked): backdrop with preview, HD/AD indicators, Play or Resume, My List, a three-level rating, Download, cast, genres and moods, rating and vote count, episodes with season picker, collections, More Like This, Trailers & More (YouTube embeds for TMDB titles) and an About section.
-- **Search:** results update as you type, across titles, people (actors), genres, anime and type filters, with recent searches.
-- **My NetGo / My List:** sorting and filters, liked titles, reminders, and continue watching.
-- **Downloads:** pause, resume and delete, with a storage meter. Downloads are simulated, because offline playback needs a DRM backend.
-- **Account:** email, plan, profiles, playback preferences, subtitle appearance, custom stream URL, TMDB status, clearing history and resetting data.
-- **Help Center:** searchable FAQ, contact options, and **Report an Issue** with screenshot attachment (pick a file or drag and drop; the image is validated and compressed), plus a list of your past reports.
-- **Games:** three original browser games (Poster Match, Frame Quiz, Reel Runner). Each profile keeps its own best scores.
-- Loading skeletons, empty states, error boundaries and a fallback when TMDB fails.
-
-All user data is kept per profile in `localStorage` through `src/lib/storage.js`. Replace that module to move storage to a backend.
-
-## Project layout
+## Architecture
 
 ```
+server/
+  index.js        Express app: public API, admin API, static hosting, security headers, CORS
+  config.js       env loading (.env), server-only secrets
+  db.js           SQLite schema: titles, episodes, media (rights record), sources, subtitles
+  library.js      serialisation, playback resolver, availability checks, importer, subtitle conversion
+  licensing.js    licence classification + territory screening + trailer/clip detection
+  tmdb.js         TMDB proxy (allowlisted read-only endpoints) and metadata mapping
+  http.js         outbound fetch: timeouts, TTL cache, per-host throttling, encoding detection
+  auth.js         admin password → signed session token, login rate limit
+  providers/      archive.js, commons.js, index.js (registry + media host allowlist)
 src/
-  lib/         storage, tmdb client, demo catalog, unified catalog service, streams, genres, games
-  context/     AppContext (profiles, list, progress, ratings, downloads, reminders, settings, reports)
-  components/  Navbar, ProfileGate, Hero, Row, Cards (+hover preview), DetailsModal, PreviewVideo, ReportIssue, Footer, ui
-  pages/       Browse (home/shows/movies/anime), Search, NewPopular, MyNetgo, Favorites, Downloads, Account, Help, Games, GamePlay, Watch
+  lib/api.js      client for /api (status, library, playback)
+  lib/tmdb.js     TMDB client (via /api/tmdb), watch providers
+  lib/catalog.js  merges library titles into rows, details, seasons and search
+  pages/Watch.jsx player   pages/Admin.jsx content manager
 ```
+
+**IDs.** `titles.id` and `media.id` are NetGo's playback IDs. `tmdb_id` is metadata only and is never used to find a video. App routes use `movie-<tmdbId>` / `tv-<tmdbId>` when a title is linked to TMDB, and `lib-<id>` when it isn't.
+
+**Playback resolver** (`GET /api/play/:id?s=&e=`): finds the title and episode in the library → checks it is published and its rights are cleared → probes source availability (cached for 30 min) → returns progressive renditions (MP4/WebM by height), HLS, or an authorised embed, plus subtitles (served same-origin as WebVTT), skip-intro and credits markers, licence and attribution, and the next playable episode. Errors are specific: not in library, rights pending, episode missing, source down.
+
+**Adding a provider.** Implement `{ id, name, hosts, search(query, opts), get(externalId) }` returning the same candidate shape as `providers/commons.js`, register it in `providers/index.js`, and add its media host to `ALLOWED_MEDIA_HOSTS`.
+
+**Security.** Video and subtitle URLs are only accepted from allowlisted HTTPS hosts and are re-fetched from the provider server-side at import, so the client can't inject a URL. The admin API needs a signed bearer token, and login is rate-limited. The TMDB proxy only forwards allowlisted GET endpoints. CORS is limited to `ALLOWED_ORIGINS`. Responses send `nosniff`, `SAMEORIGIN` and a strict referrer policy. SQL uses parameters.
+
+## Player
+
+Play/pause, ±10 s, seek with buffered range and hover time, volume and mute, fullscreen, speed (0.5–2×), quality (per-rendition for files, HLS levels for streams), subtitles (all tracks attached to the title, plus loading a local `.vtt`), audio-track selection when the source has more than one track, resume, Continue Watching, Recently Watched, skip intro, next episode during credits and an auto-next countdown, keyboard shortcuts (Space/K, ←/→, J/L, ↑/↓, M, F, C, N, Esc), and touch-friendly controls. Controls only appear when the source supports them.
+
+## Deploy
+
+**Docker** (any container host):
+
+```bash
+docker build -t netgo .
+docker run -p 8080:8080 --env-file .env -v netgo-data:/app/data netgo
+```
+
+**Node host** (Render, Railway, Fly.io, a VPS): build with `npm ci && npm run build`, start with `npm start`. Set the env vars above. Mount persistent storage at `data/` (or point `DATABASE_PATH` at one), otherwise the library resets on redeploy. Run `npm run seed` once on a new deployment. Serve over HTTPS. If the frontend is hosted on a different origin, add it to `ALLOWED_ORIGINS`.
+
+`npm start` passes `--use-system-ca` so Node trusts the OS certificate store. This is needed on machines where antivirus or a corporate proxy inspects HTTPS.
+
+## Attribution
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. Videos are credited on each title page and in the player according to their licence (for example *“Sintel” by the Durian Open Movie project, CC BY 3.0, via Wikimedia Commons*).

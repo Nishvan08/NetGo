@@ -3,15 +3,32 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import Hls from 'hls.js'
 import {
   ArrowLeft, Play, Pause, RotateCcw, RotateCw, Volume2, Volume1, VolumeX, Maximize, Minimize, Subtitles, Settings,
-  SkipForward, ListVideo, Flag, Check, X, AlertTriangle, Gauge, ChevronRight, Upload,
+  SkipForward, ListVideo, Flag, Check, X, AlertTriangle, Gauge, ChevronRight, Upload, Info, Ban,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { getItemById, getSeason, getDetails } from '../lib/catalog'
-import { resolveStream, DEMO_CAPTIONS } from '../lib/streams'
+import { getPlayback } from '../lib/api'
 import { Spinner, cx, fmtTime } from '../components/ui'
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
-const LANG_LABEL = { en: 'English', es: 'Español', hi: 'हिन्दी' }
+const ERROR_TITLES = {
+  NOT_IN_LIBRARY: 'Not available on NetGo',
+  NOT_PUBLISHED: 'Not available yet',
+  RIGHTS_PENDING: 'Not available yet',
+  EPISODE_NOT_IN_LIBRARY: 'Episode not available',
+  SOURCE_UNAVAILABLE: 'Video temporarily unavailable',
+  OFFLINE: 'Server unreachable',
+}
+
+/** Pick the starting rendition for progressive files based on the quality setting and screen. */
+function pickSource(sources, pref) {
+  if (!sources.length) return null
+  const byH = [...sources].sort((a, b) => (a.height || 0) - (b.height || 0))
+  if (pref === 'low') return byH.find((s) => (s.height || 0) >= 360) || byH[0]
+  if (pref === 'high') return byH[byH.length - 1]
+  const target = Math.min(1080, Math.round((window.screen?.height || 1080) * Math.min(window.devicePixelRatio || 1, 2)) * 0.75)
+  return byH.find((s) => (s.height || 0) >= target) || byH[byH.length - 1]
+}
 
 function IconBtn({ label, onClick, children, className = '', active }) {
   return (
@@ -79,16 +96,39 @@ export default function Watch() {
   const [hover, setHover] = useState(null) // { x, t }
   const [flash, setFlash] = useState(null) // center feedback icon
   const [retryKey, setRetryKey] = useState(0)
+  const [pb, setPb] = useState(null) // playback descriptor from /api/play
+  const [pbError, setPbError] = useState(null)
+  const [fileSrc, setFileSrc] = useState(null) // current progressive rendition
+  const [audioTracks, setAudioTracks] = useState([])
+  const [audioTrack, setAudioTrack] = useState(0)
 
   // ── load title ──
   useEffect(() => {
     let alive = true
     if (item?.id === id && item.detailed) return
     const p = location.state?.item ? getDetails(location.state.item) : getItemById(id)
-    p.then((d) => { if (!alive) return; d ? setItem(d) : setLoadError('This title isn’t available.') })
-      .catch((e) => alive && setLoadError(e.message))
+    p.then((d) => { if (alive && d) setItem((cur) => ({ ...cur, ...d })) })
+      .catch(() => { /* metadata is optional: the playback response carries the essentials */ })
     return () => { alive = false }
   }, [id]) // eslint-disable-line
+
+  // ── resolve playback (rights-cleared library media only) ──
+  useEffect(() => {
+    let alive = true
+    setPb(null); setPbError(null)
+    getPlayback(id, { season, episode })
+      .then((d) => {
+        if (!alive) return
+        setPb(d)
+        setItem((cur) => (cur ? { ...d.item, ...cur, playable: true, license: d.license, playableEpisodes: d.item.playableEpisodes, libraryEpisodes: d.item.libraryEpisodes } : d.item))
+        // series opened without an episode: the server chose the first available one
+        if (d.episode && (d.episode.season !== season || d.episode.episode !== episode)) {
+          setParams({ s: d.episode.season, e: d.episode.episode }, { replace: true, state: location.state })
+        }
+      })
+      .catch((e) => alive && setPbError({ message: e.message, code: e.code }))
+    return () => { alive = false }
+  }, [id, season, episode, retryKey]) // eslint-disable-line
 
   const isTv = item?.mediaType === 'tv'
   useEffect(() => {
@@ -104,21 +144,22 @@ export default function Watch() {
     getSeason(item, panelSeason).then(setPanelEpisodes).catch(() => setPanelEpisodes([]))
   }, [panelSeason, episodes, item, season, isTv])
 
-  const currentEp = episodes.find((e) => e.episode === episode)
-  const nextEp = useMemo(() => {
-    if (!isTv) return null
-    if (episodes.length && episode < episodes.length) return { season, episode: episode + 1, name: episodes[episode]?.name }
-    const ns = item.seasonList?.find((s) => s.number === season + 1)
-    return ns ? { season: ns.number, episode: 1, name: `${ns.name || `Season ${ns.number}`}` } : null
-  }, [isTv, episodes, episode, season, item])
+  const currentEp = episodes.find((e) => e.episode === episode) || (pb?.episode && { ...pb.episode, overview: pb.episode.overview })
+  const nextEp = pb?.next || null // the server only offers episodes that are actually playable
 
   // ── attach stream ──
-  const stream = useMemo(() => (item ? resolveStream(item, { season, episode, customUrl: settings.customStreamUrl }) : null), [item, season, episode, settings.customStreamUrl])
+  const stream = useMemo(() => {
+    if (!pb || pb.type === 'embed') return null
+    if (pb.type === 'hls') return { type: 'hls', url: pb.sources[0]?.url }
+    const v = document.createElement('video')
+    const supported = pb.sources.filter((s) => v.canPlayType(s.mime))
+    return { type: 'file', sources: supported, initial: pickSource(supported, settings.quality) }
+  }, [pb]) // eslint-disable-line
 
   useEffect(() => {
     const v = video.current
     if (!stream || !v) return
-    setError(null); setEnded(false); setCountdown(null); setWaiting(true); setLevels([]); setLevel(-1); setTime(0); setDuration(0)
+    setError(null); setEnded(false); setCountdown(null); setWaiting(true); setLevels([]); setLevel(-1); setTime(0); setDuration(0); setAudioTracks([]); setAudioTrack(0)
     const saved = progress[item.id]
     const resumeAt = saved && saved.season === season && saved.episode === episode && saved.position < saved.duration * 0.95 ? saved.position : 0
 
@@ -143,6 +184,7 @@ export default function Watch() {
         onReady()
       })
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, d) => setAutoLevel(hls.levels[d.level]?.height || null))
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_, d) => { setAudioTracks(d.audioTracks.map((t, i) => ({ i, label: t.name || t.lang || `Track ${i + 1}`, lang: t.lang }))); setAudioTrack(hls.audioTrack) })
       hls.on(Hls.Events.ERROR, (_, d) => {
         if (!d.fatal) return
         if (d.type === Hls.ErrorTypes.NETWORK_ERROR && !hls.__retried) { hls.__retried = true; hls.startLoad(); return }
@@ -152,7 +194,9 @@ export default function Watch() {
     } else if (stream.type === 'hls' && v.canPlayType('application/vnd.apple.mpegurl')) {
       v.src = stream.url; v.addEventListener('loadedmetadata', onReady, { once: true })
     } else if (stream.type === 'file') {
-      v.src = stream.url; v.addEventListener('loadedmetadata', onReady, { once: true })
+      if (!stream.initial) { setError('This browser can’t play any of the available video formats (WebM/MP4). Try a recent Chrome, Edge, Firefox or Safari.'); return }
+      setFileSrc(stream.initial)
+      v.src = stream.initial.url; v.addEventListener('loadedmetadata', onReady, { once: true })
     } else {
       setError('This browser can’t play HLS streams.')
     }
@@ -166,20 +210,6 @@ export default function Watch() {
   // refs so the cleanup above sees fresh values
   const currentEpRef = useRef(); currentEpRef.current = currentEp
   const nextEpRef = useRef(); nextEpRef.current = nextEp
-
-  // ── demo subtitle tracks (only if the stream ships none) ──
-  const addDemoTracks = useCallback(() => {
-    const v = video.current
-    if (!v || !v.duration || v.__demoTracks) return
-    const existing = [...v.textTracks].filter((t) => t.kind === 'subtitles' || t.kind === 'captions')
-    if (existing.length) return
-    v.__demoTracks = true
-    Object.entries(DEMO_CAPTIONS).forEach(([lang, lines]) => {
-      const tr = v.addTextTrack('subtitles', `${LANG_LABEL[lang]} (demo)`, lang)
-      tr.mode = 'disabled'
-      for (let t = 3, k = 0; t < Math.min(v.duration, 3600); t += 7, k++) tr.addCue(new VTTCue(t, t + 3.5, lines[k % lines.length]))
-    })
-  }, [])
 
   const refreshTracks = useCallback(() => {
     const v = video.current
@@ -242,7 +272,11 @@ export default function Watch() {
       waiting: () => setWaiting(true),
       playing: () => setWaiting(false),
       canplay: () => setWaiting(false),
-      loadedmetadata: () => { setDuration(v.duration); addDemoTracks(); refreshTracks() },
+      loadedmetadata: () => {
+        setDuration(v.duration); refreshTracks()
+        // progressive files: native audio tracks (only exposed by some browsers)
+        if (!hlsRef.current && v.audioTracks?.length > 1) setAudioTracks([...v.audioTracks].map((t, i) => ({ i, label: t.label || t.language || `Track ${i + 1}`, lang: t.language })))
+      },
       durationchange: () => setDuration(v.duration),
       timeupdate: () => {
         setTime(v.currentTime)
@@ -337,6 +371,23 @@ export default function Watch() {
 
   useEffect(() => { if (video.current) video.current.playbackRate = speed }, [speed])
 
+  const setFileQuality = (src) => {
+    const v = video.current
+    if (!v || !src || src.url === fileSrc?.url) return
+    const t = v.currentTime, paused = v.paused, rate = v.playbackRate
+    setFileSrc(src); setWaiting(true)
+    v.src = src.url
+    v.addEventListener('loadedmetadata', () => { v.currentTime = t; v.playbackRate = rate; if (!paused) v.play().catch(() => {}) }, { once: true })
+    toast(`Quality: ${src.label}`, { icon: 'info', duration: 1500 })
+  }
+  const selectAudio = (i) => {
+    if (hlsRef.current) hlsRef.current.audioTrack = i
+    else if (video.current?.audioTracks) [...video.current.audioTracks].forEach((t, k) => { t.enabled = k === i })
+    setAudioTrack(i)
+  }
+  const inIntro = pb?.intro && time >= pb.intro.start && time < pb.intro.end - 1
+  const inCredits = nextEp && pb?.creditsStart && time >= pb.creditsStart && !ended
+
   const setQuality = (idx) => {
     if (!hlsRef.current) return
     hlsRef.current.currentLevel = idx
@@ -360,6 +411,33 @@ export default function Watch() {
     const r = bar.current.getBoundingClientRect()
     setHover({ x: Math.max(0, Math.min(r.width, e.clientX - r.left)), t: posToTime(e.clientX) })
     if (dragging.current) { const t = posToTime(e.clientX); setTime(t); video.current.currentTime = t }
+  }
+
+  if (pbError) {
+    return (
+      <div className="fixed inset-0 bg-black grid place-items-center text-center p-6">
+        <div className="max-w-md">
+          {pbError.code === 'NOT_IN_LIBRARY' || pbError.code === 'EPISODE_NOT_IN_LIBRARY' ? <Ban className="size-12 text-white/70 mx-auto mb-4" /> : <AlertTriangle className="size-12 text-brand mx-auto mb-4" />}
+          <p className="text-xl font-semibold mb-2">{ERROR_TITLES[pbError.code] || 'We can’t play this title right now'}</p>
+          <p className="text-muted mb-6">{pbError.message}</p>
+          <div className="flex gap-3 justify-center">
+            {['SOURCE_UNAVAILABLE', 'OFFLINE'].includes(pbError.code) || !pbError.code ? <button onClick={() => setRetryKey((k) => k + 1)} className="bg-white text-black font-semibold rounded px-5 py-2.5">Try again</button> : null}
+            <button onClick={() => navigate(`/?title=${encodeURIComponent(id)}`, { replace: true })} className={cx('rounded px-5 py-2.5', pbError.code === 'NOT_IN_LIBRARY' ? 'bg-white text-black font-semibold' : 'border border-white/40')}>See details</button>
+            <button onClick={exit} className="px-5 py-2.5 text-muted hover:text-white">Back</button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (pb?.type === 'embed') {
+    // Authorised embed (provider's own player). NetGo can't control it, so only Back is shown.
+    return (
+      <div className="fixed inset-0 bg-black z-[60]">
+        <iframe src={pb.embedUrl} title={item?.title} className="absolute inset-0 size-full" allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" />
+        <div className="absolute top-0 left-0 p-3 md:p-6"><IconBtn label="Back" onClick={exit}><ArrowLeft className="size-7 md:size-8" /></IconBtn></div>
+      </div>
+    )
   }
 
   if (loadError) {
@@ -386,12 +464,25 @@ export default function Watch() {
   return (
     <div ref={wrap} className={cx('fixed inset-0 bg-black z-[60] select-none', !showUI && 'cursor-none', subtitleClass)}
       onMouseMove={poke} onTouchStart={poke}>
-      <video ref={video} className="absolute inset-0 size-full object-contain" playsInline crossOrigin="anonymous"
+      <video ref={video} className="absolute inset-0 size-full object-contain" playsInline preload="auto"
         onClick={() => (panel ? setPanel(null) : window.matchMedia('(hover:hover)').matches ? togglePlay() : setShowUI((s) => !s))}
-        onDoubleClick={toggleFs} />
+        onDoubleClick={toggleFs}>
+        {pb?.subtitles.map((t) => <track key={t.id} kind="subtitles" src={t.src} srcLang={t.lang} label={t.label} />)}
+      </video>
+
+      {/* skip intro / next episode during credits */}
+      {(inIntro || inCredits) && !error && (
+        <div className={cx('absolute right-4 md:right-10 z-30 transition-all', showUI ? 'bottom-32 md:bottom-36' : 'bottom-10 md:bottom-14')}>
+          {inIntro ? (
+            <button onClick={() => { video.current.currentTime = pb.intro.end; setTime(pb.intro.end); poke() }} className="bg-black/60 border-2 border-white/80 rounded px-5 py-2.5 font-semibold hover:bg-white hover:text-black transition-colors">Skip Intro</button>
+          ) : (
+            <button onClick={() => goEpisode(nextEp)} className="bg-white text-black rounded px-5 py-2.5 font-semibold flex items-center gap-2 hover:bg-white/80"><Play className="size-5 fill-black" /> Next Episode</button>
+          )}
+        </div>
+      )}
 
       {/* buffering */}
-      {(waiting || !item) && !error && !ended && (
+      {(waiting || !pb) && !error && !ended && (
         <div className="absolute inset-0 grid place-items-center pointer-events-none"><Spinner className="!size-16" /></div>
       )}
 
@@ -461,7 +552,8 @@ export default function Watch() {
           <p className="font-semibold truncate">{item?.title}</p>
           {currentEp && <p className="text-xs text-muted truncate">S{season}:E{episode} {currentEp.name}</p>}
         </div>
-        <IconBtn label="Report a problem" className="ml-auto" onClick={() => { videoPause(video); openReport({ context: `${item?.title}${isTv ? ` S${season}:E${episode}` : ''} – player` }) }}><Flag className="size-6" /></IconBtn>
+ {pb?.license && <IconBtn label={`${pb.license.type} — ${pb.license.attribution}`} className="ml-auto hidden md:grid" onClick={() => toast(pb.license.attribution, { icon: 'info', duration: 5000 })}><Info className="size-6" /></IconBtn>}
+        <IconBtn label="Report a problem" className={pb?.license ? 'md:ml-0 ml-auto' : 'ml-auto'} onClick={() => { videoPause(video); openReport({ context: `${item?.title}${isTv ? ` S${season}:E${episode}` : ''} – player` }) }}><Flag className="size-6" /></IconBtn>
       </div>
 
       {/* bottom controls */}
@@ -522,7 +614,13 @@ export default function Watch() {
           <div className="grid grid-cols-2 gap-4 px-5 pb-5">
             <div>
               <p className="text-sm text-muted mb-2">Audio</p>
-              <button className="flex items-center gap-2 py-1.5 text-sm"><Check className="size-4" /> {stream?.label?.startsWith('Custom') ? 'Default' : 'English [Original]'}</button>
+              {audioTracks.length > 1 ? (
+                <ul className="max-h-56 overflow-y-auto">
+                  {audioTracks.map((t) => (
+                    <li key={t.i}><button onClick={() => selectAudio(t.i)} className={cx('flex items-center gap-2 py-1.5 text-sm w-full text-left', audioTrack === t.i ? 'text-white' : 'text-white/60 hover:text-white')}>{audioTrack === t.i ? <Check className="size-4" /> : <span className="w-4" />}{t.label}</button></li>
+                  ))}
+                </ul>
+              ) : <p className="flex items-center gap-2 py-1.5 text-sm"><Check className="size-4" /> Original audio</p>}
             </div>
             <div>
               <p className="text-sm text-muted mb-2">Subtitles</p>
@@ -546,7 +644,15 @@ export default function Watch() {
           <div className="grid grid-cols-2 gap-4 px-5 pb-5">
             <div>
               <p className="text-sm text-muted mb-2 flex items-center gap-1.5"><Settings className="size-3.5" /> Quality</p>
-              {levels.length ? (
+              {stream?.type === 'file' && stream.sources.length > 1 ? (
+                <ul className="max-h-56 overflow-y-auto">
+                  {[...stream.sources].sort((a, b) => (b.height || 0) - (a.height || 0)).map((s) => (
+                    <li key={s.url}><button onClick={() => setFileQuality(s)} className={cx('flex items-center gap-2 py-1.5 text-sm', fileSrc?.url === s.url ? 'text-white' : 'text-white/60 hover:text-white')}>
+                      {fileSrc?.url === s.url ? <Check className="size-4" /> : <span className="w-4" />}{s.label}{s.height >= 720 && <span className="text-[9px] border border-current px-0.5 rounded-sm">HD</span>}
+                    </button></li>
+                  ))}
+                </ul>
+              ) : levels.length ? (
                 <ul className="max-h-56 overflow-y-auto">
                   <li><button onClick={() => setQuality(-1)} className={cx('flex items-center gap-2 py-1.5 text-sm', level === -1 ? 'text-white' : 'text-white/60 hover:text-white')}>{level === -1 ? <Check className="size-4" /> : <span className="w-4" />}Auto{level === -1 && autoLevel ? ` (${autoLevel}p)` : ''}</button></li>
                   {sortedLevels.map((l) => (
@@ -566,7 +672,7 @@ export default function Watch() {
               </ul>
             </div>
           </div>
-          <p className="px-5 pb-4 text-[11px] text-[#777]">Source: {stream?.label}</p>
+          {pb?.license && <p className="px-5 pb-4 text-[11px] text-[#777]">{pb.license.attribution} · <a className="underline" href={pb.license.url || pb.license.page} target="_blank" rel="noreferrer">{pb.license.type}</a></p>}
         </Panel>
       )}
 
@@ -585,7 +691,8 @@ export default function Watch() {
               const saved = progress[item.id]
               return (
                 <li key={ep.id}>
-                  <button onClick={() => goEpisode(ep)} className={cx('w-full flex gap-3 px-5 py-3 text-left hover:bg-white/5', current && 'bg-white/10')}>
+                  <button onClick={() => ep.playable !== false && goEpisode(ep)} disabled={ep.playable === false} title={ep.playable === false ? 'Not in the NetGo library' : undefined}
+                    className={cx('w-full flex gap-3 px-5 py-3 text-left hover:bg-white/5 disabled:opacity-40 disabled:hover:bg-transparent', current && 'bg-white/10')}>
                     <span className="text-white/60 w-5 shrink-0 pt-0.5">{ep.episode}</span>
                     <span className="relative w-28 aspect-video rounded overflow-hidden shrink-0 bg-black">
                       {ep.still && <img src={ep.still} alt="" loading="lazy" className="size-full object-cover" />}

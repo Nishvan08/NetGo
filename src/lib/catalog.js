@@ -3,6 +3,7 @@
 import * as T from './tmdb'
 import { DEMO_ITEMS, demoEpisodes, demoPeople } from './demoCatalog'
 import { matchGenres, GENRES } from './genres'
+import { libraryItems, libraryEntry, markPlayable, getLibraryTitle } from './api'
 
 let tmdbBroken = false
 export const usingTmdb = () => T.hasTmdbCredentials && !tmdbBroken
@@ -44,7 +45,20 @@ const demo = {
   shuffle: (arr, seed = 7) => [...arr].sort((a, b) => ((a.title.length * seed) % 11) - ((b.title.length * seed) % 11)),
 }
 
-const row = (id, title, items, kind = 'standard') => ({ id, title, items: items.filter((it, i, a) => a.findIndex((x) => x.id === it.id) === i), kind })
+const row = (id, title, items, kind = 'standard') => ({ id, title, items: markPlayable(items.filter((it, i, a) => a.findIndex((x) => x.id === it.id) === i)), kind })
+
+// ── NetGo library (rights-cleared titles that can actually be streamed) ────
+const libFilter = { movies: (i) => i.mediaType === 'movie', shows: (i) => i.mediaType === 'tv', anime: (i) => i.isAnime || i.genres.includes('Animation') }
+function libraryRows(page, profile) {
+  const all = filt(libraryItems(), profile)
+  const pick = libFilter[page] ? all.filter(libFilter[page]) : all
+  if (!pick.length) return []
+  const rows = [row('netgo-library', page === 'home' || !libFilter[page] ? 'Watch Free on NetGo' : `Free ${page === 'shows' ? 'Shows' : page === 'anime' ? 'Animation' : 'Movies'} on NetGo`, pick)]
+  const recent = [...pick].sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt))).slice(0, 12)
+  if (page === 'home' && pick.length > 6) rows.push(row('netgo-new', 'Recently Added to NetGo', recent))
+  return rows
+}
+
 
 // ── rows per page ───────────────────────────────────────────────────────────
 function demoRows(page, profile) {
@@ -162,10 +176,16 @@ async function tmdbRows(page, profile) {
 
 export async function getRows(page, profile) {
   const rows = await withFallback(() => tmdbRows(page, profile), () => demoRows(page, profile))
-  return rows.filter((r) => r.items.length)
+  return [...libraryRows(page, profile), ...rows].filter((r) => r.items.length)
 }
 
 export async function getHero(page, profile) {
+  // Feature something viewers can actually press Play on, when the library has it.
+  const lib = filt(libraryItems(), profile).filter((i) => i.backdrop && (libFilter[page] ? libFilter[page](i) : true))
+  if (lib.length) {
+    const pick = lib[new Date().getDate() % lib.length]
+    return getDetails(pick).catch(() => pick)
+  }
   return withFallback(async () => {
     const path = profile?.kids ? '/discover/movie' : { movies: '/trending/movie/day', shows: '/trending/tv/day' }[page] || '/trending/all/day'
     const params = profile?.kids ? { with_genres: '10751,16', sort_by: 'popularity.desc' } : page === 'anime' ? { with_genres: '16', with_original_language: 'ja', sort_by: 'popularity.desc' } : {}
@@ -182,6 +202,19 @@ export async function getHero(page, profile) {
 
 export async function getDetails(item) {
   if (!item || item.detailed) return item
+  if (item.source === 'library' || (item.source === 'tmdb' && !T.hasTmdbCredentials && libraryEntry(item.id))) {
+    const d = await getLibraryTitle(item.id)
+    return { ...d, detailed: true, similar: markPlayable(libraryItems().filter((i) => i.id !== d.id && i.genres.some((g) => d.genres.includes(g)))).slice(0, 12), videos: [], collection: null }
+  }
+  if (item.source === 'tmdb' && libraryEntry(item.id)) {
+    const [d, lib] = await Promise.all([T.details(item), getLibraryTitle(item.id).catch(() => null)])
+    return {
+      ...d, playable: !!lib?.playable, free: true, license: lib?.license, libraryId: lib?.libraryId, playableEpisodes: lib?.playableEpisodes || [],
+      libraryEpisodes: lib?.libraryEpisodes, similar: markPlayable(d.similar || []),
+      // keep only TMDB seasons NetGo has episodes for
+      seasonList: lib?.seasonList?.length ? lib.seasonList.map((s) => ({ ...s, ...(d.seasonList || []).find((x) => x.number === s.number), episodes: s.episodes })) : d.seasonList,
+    }
+  }
   if (item.source === 'demo') {
     const full = DEMO_ITEMS.find((i) => i.id === item.id) || item
     const similar = filt(DEMO_ITEMS.filter((i) => i.id !== full.id && i.genres.some((g) => full.genres.includes(g))), null).slice(0, 12)
@@ -201,10 +234,21 @@ export async function getDetails(item) {
       ],
     }
   }
-  return T.details(item)
+  const d = await T.details(item)
+  return { ...d, similar: markPlayable(d.similar || []), collection: d.collection && { ...d.collection, parts: markPlayable(d.collection.parts) } }
 }
 
 export async function getSeason(item, n) {
+  if (item.libraryEpisodes) {
+    const lib = item.libraryEpisodes.filter((e) => e.season === Number(n))
+    if (item.source !== 'tmdb' || !T.hasTmdbCredentials) return lib
+    const tm = await T.season(item, n).catch(() => [])
+    // TMDB supplies names/stills; the library decides what is playable.
+    return lib.map((e) => {
+      const m = tm.find((t) => t.episode === e.episode)
+      return m ? { ...m, playable: e.playable } : e
+    })
+  }
   return item.source === 'demo' ? demoEpisodes(item, n) : T.season(item, n)
 }
 
@@ -214,8 +258,11 @@ export async function getItemById(id) {
     const it = DEMO_ITEMS.find((i) => i.id === id)
     return it ? getDetails(it) : null
   }
+  if (id.startsWith('lib-')) return getDetails({ id, source: 'library' })
   const [type, tmdbId] = id.split('-')
-  if (!T.hasTmdbCredentials || !['movie', 'tv'].includes(type)) return null
+  if (!['movie', 'tv'].includes(type)) return null
+  if (!T.hasTmdbCredentials) return libraryEntry(id) ? getDetails(libraryEntry(id)) : null
+  if (libraryEntry(id)) return getDetails({ ...libraryEntry(id), source: 'tmdb', detailed: false })
   return T.details({ id, mediaType: type, tmdbId: Number(tmdbId), source: 'tmdb' })
 }
 
@@ -223,6 +270,9 @@ export async function search(query, profile) {
   const q = query.trim()
   if (!q) return { items: [], people: [], genres: [] }
   const genres = matchGenres(q)
+  const lq0 = q.toLowerCase()
+  const libHits = filt(libraryItems(), profile).filter((i) => i.title.toLowerCase().includes(lq0) || i.genres.some((g) => g.toLowerCase().includes(lq0)) || i.cast?.some((c) => c.name.toLowerCase().includes(lq0)))
+  const withLib = (r) => ({ ...r, items: markPlayable([...libHits, ...r.items.filter((i) => !libHits.some((l) => l.id === i.id))]) })
   return withFallback(async () => {
     const [multi, page2] = await Promise.all([
       T.tmdb('/search/multi', { query: q, include_adult: false }),
@@ -240,7 +290,7 @@ export async function search(query, profile) {
       const byGenre = await T.list('/discover/movie', { with_genres: g.id, sort_by: 'popularity.desc' }, 'movie').catch(() => [])
       items = items.concat(byGenre.filter((b) => !items.some((i) => i.id === b.id)))
     }
-    return { items: filt(items, profile), people, genres }
+    return withLib({ items: filt(items, profile), people, genres })
   }, () => {
     const lq = q.toLowerCase()
     const people = demoPeople().filter((p) => p.name.toLowerCase().includes(lq)).slice(0, 8)
@@ -252,7 +302,7 @@ export async function search(query, profile) {
         (['tv', 'show', 'shows', 'series'].includes(lq) && i.mediaType === 'tv') ? 3 : 0) +
       (i.overview.toLowerCase().includes(lq) && lq.length > 3 ? 1 : 0)
     const items = filt(DEMO_ITEMS, profile).map((i) => [i, score(i)]).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]).map(([i]) => i)
-    return { items, people, genres }
+    return withLib({ items, people, genres })
   })
 }
 
@@ -262,8 +312,11 @@ export async function getByGenre(genreId, profile) {
       T.list('/discover/movie', { with_genres: genreId, sort_by: 'popularity.desc' }, 'movie'),
       T.list('/discover/tv', { with_genres: genreId, sort_by: 'popularity.desc' }, 'tv').catch(() => []),
     ])
-    return filt([...m, ...t].sort((a, b) => b.popularity - a.popularity), profile)
-  }, () => filt(DEMO_ITEMS.filter((i) => i.genres.includes(GENRES[genreId])), profile))
+    return markPlayable(filt([...m, ...t].sort((a, b) => b.popularity - a.popularity), profile))
+  }, () => filt(DEMO_ITEMS.filter((i) => i.genres.includes(GENRES[genreId])), profile)).then((items) => {
+    const lib = filt(libraryItems(), profile).filter((i) => i.genres.includes(GENRES[genreId]) && !items.some((x) => x.id === i.id))
+    return [...markPlayable(lib), ...items]
+  })
 }
 
 export async function getPerson(p) {
@@ -288,4 +341,4 @@ export async function getNewAndPopular(profile) {
   }))
 }
 
-export const TMDB_CONFIGURED = T.hasTmdbCredentials
+export const tmdbConfigured = () => T.hasTmdbCredentials

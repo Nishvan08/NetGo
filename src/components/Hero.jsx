@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Play, Info, Plus, Check, Volume2, VolumeX } from 'lucide-react'
+import { Play, Info, Plus, Check, Volume2, VolumeX, Film } from 'lucide-react'
 import { useApp } from '../context/AppContext'
-import { useDetails, usePlay } from './DetailsModal'
+import { useDetails, usePlay, canPlay } from './DetailsModal'
 import PreviewVideo from './PreviewVideo'
 import { cx, fmtRuntime } from './ui'
 
@@ -39,12 +39,18 @@ export default function Hero({ item }) {
         </ul>
         <p className={cx('text-sm md:text-[15px] leading-snug text-white/90 title-shadow transition-all duration-700', playing ? 'line-clamp-2' : 'line-clamp-3 md:line-clamp-5')}>{item.overview}</p>
         <div className="flex items-center gap-2.5 md:gap-3 mt-4 md:mt-5">
-          <button onClick={() => play(item)} className="flex items-center gap-2 bg-white text-black font-semibold rounded-full pl-4 pr-6 h-10 md:h-11 hover:bg-white/80 transition-colors">
-            <Play className="size-6 fill-black" /> {progress[item.id] ? 'Resume' : 'Play'}
-          </button>
-          <button onClick={() => open(item)} className="flex items-center gap-2 bg-[#6d6d6eb3] text-white font-semibold rounded-full pl-3.5 pr-5 h-10 md:h-11 hover:bg-[#6d6d6e66] transition-colors">
+          {canPlay(item) ? (
+            <button onClick={() => play(item)} className="flex items-center gap-2 bg-white text-black font-semibold rounded-full pl-4 pr-6 h-10 md:h-11 hover:bg-white/80 transition-colors">
+              <Play className="size-6 fill-black" /> {progress[item.id] ? 'Resume' : 'Play'}
+            </button>
+          ) : (
+            <button onClick={() => open(item)} className="flex items-center gap-2 bg-white text-black font-semibold rounded-full pl-4 pr-6 h-10 md:h-11 hover:bg-white/80 transition-colors">
+              <Film className="size-5" /> Trailers &amp; Info
+            </button>
+          )}
+          {canPlay(item) && <button onClick={() => open(item)} className="flex items-center gap-2 bg-[#6d6d6eb3] text-white font-semibold rounded-full pl-3.5 pr-5 h-10 md:h-11 hover:bg-[#6d6d6e66] transition-colors">
             <Info className="size-6" /> Info
-          </button>
+          </button>}
           <button onClick={() => toggleList(item)} aria-label={has ? 'Remove from My List' : 'Add to My List'} title={has ? 'Remove from My List' : 'Add to My List'}
             className="size-10 md:size-11 rounded-full border-2 border-white/60 bg-black/30 grid place-items-center hover:border-white">
             {has ? <Check className="size-5" /> : <Plus className="size-5" />}

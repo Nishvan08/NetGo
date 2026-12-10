@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { load, save, session, clearAll } from '../lib/storage'
+import { getPlayback } from '../lib/api'
 
 const AppCtx = createContext(null)
 export const useApp = () => useContext(AppCtx)
@@ -34,17 +35,16 @@ const DEFAULT_SETTINGS = {
   subtitleLang: 'off',
   subtitleSize: 'medium',
   subtitleBg: true,
-  customStreamUrl: '',
   downloadQuality: 'standard',
   readNotifications: [],
 }
 
-const EMPTY_DATA = { myList: [], progress: {}, likes: {}, downloads: [], reminders: [], searches: [] }
+const EMPTY_DATA = { myList: [], progress: {}, history: [], likes: {}, downloads: [], reminders: [], searches: [] }
 
 /** Minimal copy of an item that we persist (so My List works offline / across sources). */
 export function snapshot(item) {
   const keys = ['id', 'source', 'mediaType', 'tmdbId', 'title', 'poster', 'backdrop', 'logo', 'year', 'rating', 'genres',
-    'certification', 'runtime', 'seasons', 'isAnime', 'logoFont', 'overview', 'releaseDate', 'comingSoon']
+    'certification', 'runtime', 'seasons', 'isAnime', 'logoFont', 'overview', 'releaseDate', 'comingSoon', 'playable', 'free']
   return Object.fromEntries(keys.filter((k) => item[k] !== undefined).map((k) => [k, item[k]]))
 }
 
@@ -115,39 +115,41 @@ export function AppProvider({ children }) {
     setData((d) => {
       const progress = { ...d.progress }
       const pct = position / duration
-      if (pct > 0.95 && !ep?.hasNext) delete progress[item.id]
+      const finished = pct > 0.95
+      if (finished && !ep?.hasNext) delete progress[item.id]
       else progress[item.id] = { item: snapshot(item), position, duration, season: ep?.season, episode: ep?.episode, episodeName: ep?.name, at: Date.now() }
-      return { ...d, progress }
+      // Recently Watched: one entry per title, newest first
+      const entry = { id: item.id, item: snapshot(item), season: ep?.season, episode: ep?.episode, episodeName: ep?.name, position, duration, finished, at: Date.now() }
+      const history = [entry, ...(d.history || []).filter((h) => h.id !== item.id)].slice(0, 60)
+      return { ...d, progress, history }
     })
   }, [])
   const removeProgress = useCallback((id) => setData((d) => { const p = { ...d.progress }; delete p[id]; return { ...d, progress: p } }), [])
+  const removeHistory = useCallback((id) => setData((d) => ({ ...d, history: (d.history || []).filter((h) => h.id !== id) })), [])
   const continueWatching = useMemo(() => Object.values(data.progress).sort((a, b) => b.at - a.at), [data.progress])
 
-  // ── downloads (simulated; see Downloads page) ──
-  const startDownload = useCallback((item, ep) => {
+  // ── downloads: openly licensed library titles can be saved as the original file from its source ──
+  const startDownload = useCallback(async (item, ep) => {
     const id = ep ? `${item.id}-s${ep.season}e${ep.episode}` : item.id
-    if (data.downloads.some((d) => d.id === id)) { toast('Already in your downloads'); return }
-    const sizeMb = Math.round((ep?.runtime || item.runtime || 100) * (settings.downloadQuality === 'higher' ? 14 : 7))
-    setData((d) => ({ ...d, downloads: [{ id, item: snapshot(item), episode: ep || null, sizeMb, progress: 0, status: 'downloading', at: Date.now() }, ...d.downloads] }))
-    toast(`Downloading “${ep ? `${item.title} E${ep.episode}` : item.title}”`, { icon: 'download' })
-  }, [data.downloads, settings.downloadQuality, toast])
+    try {
+      const pb = await getPlayback(item.id, ep ? { season: ep.season, episode: ep.episode } : {})
+      const files = [...pb.sources].sort((a, b) => (a.height || 0) - (b.height || 0))
+      const pick = settings.downloadQuality === 'higher'
+        ? [...files].reverse().find((f) => (f.height || 0) <= 1080) || files.at(-1)
+        : files.find((f) => (f.height || 0) >= 360) || files[0]
+      if (!pick) throw new Error('No downloadable file')
+      const a = document.createElement('a')
+      a.href = pick.url; a.target = '_blank'; a.rel = 'noopener'; a.download = ''
+      document.body.appendChild(a); a.click(); a.remove()
+      const entry = { id, item: snapshot(item), episode: ep || null, sizeMb: pick.bytes ? Math.round(pick.bytes / 1048576) : null, quality: pick.label, url: pick.url, license: pb.license, progress: 100, status: 'done', at: Date.now() }
+      setData((d) => ({ ...d, downloads: [entry, ...d.downloads.filter((x) => x.id !== id)] }))
+      toast(`Downloading “${ep ? `${item.title} E${ep.episode}` : item.title}” (${pick.label}) from ${pb.license.provider === 'commons' ? 'Wikimedia Commons' : 'the Internet Archive'}`, { icon: 'download', duration: 4000 })
+    } catch (e) {
+      toast(e.code === 'NOT_IN_LIBRARY' ? 'Only titles in the NetGo library can be downloaded.' : `Download failed: ${e.message}`, { icon: 'error' })
+    }
+  }, [settings.downloadQuality, toast])
   const updateDownload = useCallback((id, patch) => setData((d) => ({ ...d, downloads: d.downloads.map((x) => (x.id === id ? { ...x, ...patch } : x)) })), [])
   const deleteDownload = useCallback((id) => setData((d) => ({ ...d, downloads: d.downloads.filter((x) => x.id !== id) })), [])
-
-  // advance in-progress downloads
-  const downloading = data.downloads.some((d) => d.status === 'downloading')
-  useEffect(() => {
-    if (!downloading) return
-    const t = setInterval(() => setData((d) => ({
-      ...d,
-      downloads: d.downloads.map((x) => {
-        if (x.status !== 'downloading') return x
-        const progress = Math.min(100, x.progress + 4 + Math.random() * 9)
-        return { ...x, progress, status: progress >= 100 ? 'done' : 'downloading' }
-      }),
-    })), 700)
-    return () => clearInterval(t)
-  }, [downloading])
 
   // ── reminders (Notify Me / Remind Me) ──
   const hasReminder = useCallback((id) => data.reminders.some((r) => r.id === id), [data.reminders])
@@ -161,7 +163,7 @@ export function AppProvider({ children }) {
   const clearSearches = useCallback(() => setData((d) => ({ ...d, searches: [] })), [])
 
   const updateSettings = useCallback((patch) => setSettings((s) => ({ ...s, ...patch })), [])
-  const clearHistory = useCallback(() => { setData((d) => ({ ...d, progress: {} })); toast('Viewing activity cleared') }, [toast])
+  const clearHistory = useCallback(() => { setData((d) => ({ ...d, progress: {}, history: [] })); toast('Viewing activity cleared') }, [toast])
   const resetEverything = useCallback(() => { clearAll(); session.del('chosen'); location.href = '/' }, [])
 
   const submitReport = useCallback((report) => {
@@ -182,7 +184,7 @@ export function AppProvider({ children }) {
     profiles, profile, lastId, selectProfile, signOutProfile, addProfile, updateProfile, deleteProfile,
     myList: data.myList, inList, toggleList,
     likes: data.likes, rate,
-    progress: data.progress, continueWatching, saveProgress, removeProgress,
+    progress: data.progress, continueWatching, saveProgress, removeProgress, history: data.history || [], removeHistory,
     downloads: data.downloads, startDownload, updateDownload, deleteDownload,
     reminders: data.reminders, hasReminder, toggleReminder,
     searches: data.searches, addSearch, clearSearches,

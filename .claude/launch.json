@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "netgo", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173 }
+    { "name": "netgo", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173 },
+    { "name": "netgo-verify", "runtimeExecutable": "npx", "runtimeArgs": ["concurrently", "-k", "npm:dev:api", "vite --port 5180 --strictPort --bypass-lock"], "port": 5180, "autoPort": false }
   ]
 }

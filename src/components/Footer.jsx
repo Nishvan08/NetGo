@@ -21,8 +21,9 @@ export default function Footer() {
           This product uses the TMDB API but is not endorsed or certified by TMDB.
         </p>
       ) : (
-        <p className="mb-2">Demo artwork from picsum.photos (Unsplash license). Demo streams: Blender Foundation open movies (CC-BY) and public HLS test streams.</p>
+        <p className="mb-2">Demo catalogue artwork from picsum.photos (Unsplash license). Demo titles are fictional and cannot be played.</p>
       )}
+      <p className="mb-2">Streaming library: public-domain and openly licensed films from the Internet Archive, Wikimedia Commons and the Blender Foundation. Licence and attribution are shown on each title.</p>
       <p>© {new Date().getFullYear()} NetGo. An original streaming interface.</p>
     </footer>
   )

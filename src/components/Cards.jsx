@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { createPortal } from 'react-dom'
 import { Play, Plus, Check, ChevronDown, ThumbsUp, Heart, ThumbsDown, X, Bell, BellRing } from 'lucide-react'
 import { useApp } from '../context/AppContext'
-import { useDetails, usePlay } from './DetailsModal'
+import { useDetails, usePlay, canPlay } from './DetailsModal'
 import { Artwork, CircleBtn, HdBadge, MaturityBadge, cx, fmtRuntime, fmtTime, matchPct } from './ui'
 
 // ── hover preview (single shared popup) ─────────────────────────────────────
@@ -60,11 +60,11 @@ function HoverPopup({ item, rect, extra, onClose }) {
         <div className="flex items-center gap-2">
           {item.comingSoon ? (
             <ReminderButton item={item} compact />
-          ) : (
+          ) : canPlay(item) ? (
             <button onClick={() => { onClose(); play(item) }} aria-label={`Play ${item.title}`} className="size-9 rounded-full bg-white grid place-items-center hover:bg-white/80">
               <Play className="size-4 fill-black text-black ml-0.5" />
             </button>
-          )}
+          ) : null}
           <CircleBtn label={has ? 'Remove from My List' : 'Add to My List'} onClick={() => toggleList(item)}>{has ? <Check className="size-4" /> : <Plus className="size-4" />}</CircleBtn>
           <CircleBtn label={liked === 2 ? 'Rated: I like this' : 'I like this'} active={liked === 2} onClick={() => rate(item, 2)}><ThumbsUp className={cx('size-4', liked === 2 && 'fill-white')} /></CircleBtn>
           <CircleBtn label="Love this" active={liked === 3} onClick={() => rate(item, 3)}><Heart className={cx('size-4', liked === 3 && 'fill-white')} /></CircleBtn>
@@ -75,7 +75,7 @@ function HoverPopup({ item, rect, extra, onClose }) {
           <MaturityBadge value={item.certification} />
           <span>{item.year}</span>
           <span>{extra?.episodeLabel || fmtRuntime(item.runtime, item)}</span>
-          <HdBadge />
+          {canPlay(item) ? <span className="text-[#46d369] border border-[#46d369]/50 px-1 rounded-[3px] text-[10px] font-bold leading-4">FREE</span> : item.source === 'demo' ? <HdBadge /> : null}
         </div>
         <ul className="flex flex-wrap items-center text-[13px] text-white/90">
           {item.genres.slice(0, 3).map((g, i) => (

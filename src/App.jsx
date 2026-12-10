@@ -21,6 +21,7 @@ const Help = lazy(() => import('./pages/Help'))
 const Games = lazy(() => import('./pages/Games'))
 const GamePlay = lazy(() => import('./pages/GamePlay'))
 const Watch = lazy(() => import('./pages/Watch'))
+const Admin = lazy(() => import('./pages/Admin'))
 
 class ErrorBoundary extends Component {
   state = { error: null }
@@ -82,6 +83,7 @@ export default function App() {
                 <Route path="/help" element={<Help />} />
                 <Route path="/search" element={<Search />} />
                 <Route path="/watch/:id" element={<Watch />} />
+                <Route path="/admin" element={<Admin />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
             </Suspense>

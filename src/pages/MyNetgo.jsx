@@ -56,7 +56,7 @@ export function MyListGrid() {
 }
 
 export default function MyNetgo() {
-  const { profile, continueWatching, likes, downloads, reminders, myList, signOutProfile } = useApp()
+  const { profile, continueWatching, history, likes, downloads, reminders, myList, signOutProfile } = useApp()
   const liked = Object.values(likes).filter((l) => l.value >= 2).sort((a, b) => b.at - a.at)
   const done = downloads.filter((d) => d.status === 'done').length
 
@@ -87,6 +87,9 @@ export default function MyNetgo() {
 
       {continueWatching.length > 0 && (
         <Row title="Continue Watching">{continueWatching.map((c) => <ContinueCard key={c.item.id} entry={c} />)}</Row>
+      )}
+      {history.length > 0 && (
+        <Row title="Recently Watched">{history.map((h) => <TitleCard key={h.id} item={h.item} />)}</Row>
       )}
       {liked.length > 0 && (
         <Row title="TV Shows & Movies You Liked">{liked.map((l) => <TitleCard key={l.item.id} item={l.item} />)}</Row>

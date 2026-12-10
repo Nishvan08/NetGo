@@ -1,37 +1,31 @@
-// TMDB (The Movie Database) client.
-// ─────────────────────────────────────────────────────────────────────────────
-//  CREDENTIALS: put VITE_TMDB_READ_TOKEN (v4, preferred) or VITE_TMDB_API_KEY (v3)
-//  in a `.env.local` file at the project root, then restart `npm run dev`.
-//  See .env.example. TMDB requires the attribution shown in the footer.
-// ─────────────────────────────────────────────────────────────────────────────
+// TMDB (The Movie Database) client — metadata only, never a source of video.
+// All requests go through the NetGo server (/api/tmdb/*), which holds the credential, so no
+// API key or token is ever shipped to the browser. Configure TMDB_READ_TOKEN in the server .env.
 import { GENRES } from './genres'
 
-const TOKEN = import.meta.env.VITE_TMDB_READ_TOKEN?.trim()
-const KEY = import.meta.env.VITE_TMDB_API_KEY?.trim()
-export const REGION = import.meta.env.VITE_TMDB_REGION?.trim() || 'US'
-export const hasTmdbCredentials = Boolean(TOKEN || KEY)
+export let REGION = 'US'
+export let hasTmdbCredentials = false
+/** Called once the server status is known (see main.jsx). */
+export function configureTmdb(status) {
+  hasTmdbCredentials = Boolean(status.online && status.tmdb)
+  REGION = status.region || 'US'
+}
 
-const BASE = 'https://api.themoviedb.org/3'
 export const IMG = 'https://image.tmdb.org/t/p/'
 const cache = new Map()
 
 export class TmdbError extends Error {}
 
 export async function tmdb(path, params = {}) {
-  const url = new URL(BASE + path)
-  const all = { language: 'en-US', ...params }
-  if (!TOKEN && KEY) all.api_key = KEY
-  Object.entries(all).forEach(([k, v]) => v != null && v !== '' && url.searchParams.set(k, v))
-  const cacheKey = url.toString()
+  const qs = new URLSearchParams()
+  Object.entries(params).forEach(([k, v]) => v != null && v !== '' && qs.set(k, v))
+  const cacheKey = `/api/tmdb${path}${qs.size ? `?${qs}` : ''}`
   if (cache.has(cacheKey)) return cache.get(cacheKey)
 
-  const req = fetch(url, {
-    headers: TOKEN ? { Authorization: `Bearer ${TOKEN}`, accept: 'application/json' } : { accept: 'application/json' },
-  }).then(async (res) => {
+  const req = fetch(cacheKey, { headers: { accept: 'application/json' } }).then(async (res) => {
     if (!res.ok) {
-      cache.delete(cacheKey)
       const body = await res.json().catch(() => ({}))
-      throw new TmdbError(body.status_message || `TMDB request failed (${res.status})`)
+      throw new TmdbError(body.error || `TMDB request failed (${res.status})`)
     }
     return res.json()
   })
@@ -92,8 +86,8 @@ function pickCertification(d, mediaType) {
 export async function details(item) {
   const type = item.mediaType
   const append = type === 'movie'
-    ? 'credits,videos,recommendations,similar,release_dates,images'
-    : 'aggregate_credits,credits,videos,recommendations,similar,content_ratings,images'
+    ? 'credits,videos,recommendations,similar,release_dates,images,watch/providers'
+    : 'aggregate_credits,credits,videos,recommendations,similar,content_ratings,images,watch/providers'
   const d = await tmdb(`/${type}/${item.tmdbId}`, { append_to_response: append, include_image_language: 'en,null' })
   const base = normalize(d, type)
   const credits = d.aggregate_credits || d.credits || {}
@@ -144,8 +138,18 @@ export async function details(item) {
       .map((v) => ({ id: v.id, key: v.key, name: v.name, type: v.type, thumb: `https://i.ytimg.com/vi/${v.key}/hqdefault.jpg` })),
     similar: recs,
     collection,
+    watchProviders: providersFor(d['watch/providers']),
     detailed: true,
   }
+}
+
+/** Where else the title is legally available in the configured region (TMDB data from JustWatch). */
+function providersFor(wp) {
+  const r = wp?.results?.[REGION]
+  if (!r) return null
+  const map = (arr = []) => arr.slice(0, 8).map((p) => ({ id: p.provider_id, name: p.provider_name, logo: img(p.logo_path, 'w92') }))
+  const out = { region: REGION, link: r.link, stream: map(r.flatrate), free: map([...(r.free || []), ...(r.ads || [])]), rent: map(r.rent), buy: map(r.buy) }
+  return out.stream.length || out.free.length || out.rent.length || out.buy.length ? out : null
 }
 
 export async function season(item, n) {
