@@ -136,7 +136,16 @@ export const commons = {
       gsrlimit: String(Math.min(rows, 50)), gsroffset: String((page - 1) * rows), prop: 'videoinfo', viprop: VI,
       viextmetadatafilter: META, viurlwidth: '640',
     })
-    const data = await fetchJson(`${API}?${params}`, { ttl: 30 * 60_000 })
+    // `deepcat:` relies on a category-graph service that sometimes answers with a warning and no results.
+    // Treat an empty page of a preset as suspect: retry once uncached; on page 1 report an error rather
+    // than a silent "0 results" (which would make a bulk scan look complete when it never ran).
+    let data = await fetchJson(`${API}?${params}`, { ttl: 30 * 60_000 })
+    const suspect = (d) => base && !d.query?.pages && /deepcat/.test(base)
+    if (suspect(data)) {
+      await new Promise((r) => setTimeout(r, 5000))
+      data = await fetchJson(`${API}?${params}&_retry=1`, { ttl: 0 })
+      if (suspect(data) && page === 1) throw Object.assign(new Error(`Wikimedia Commons returned no results for this preset${data.warnings ? ` (${JSON.stringify(data.warnings).slice(0, 160)})` : ''} — try again later.`), { status: 503 })
+    }
     const pages = Object.values(data.query?.pages || {}).sort((a, b) => a.index - b.index)
     const results = pages.map(toCandidate).filter(Boolean)
       .map((c) => ({ ...c, isExtract: c.isExtract || looksLikeExtract(c.title, c.durationSec, minMinutes) }))
