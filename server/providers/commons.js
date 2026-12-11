@@ -55,10 +55,20 @@ export function tidyTitle(raw) {
 
 // Commons files whose only transcode is MPEG-4 Part 2 (mp4v, Safari-only) but whose original WebM streams
 // fine: their original is offered despite its size. Each was checked by hand (codec, size, bitrate).
-//   The Front Page (1931) — checked 2026-12-12: original 1436×1080 VP9/Vorbis, 2.21 GB, ~2.9 Mbps;
-//   Commons' only transcode is 360p mp4v, which Chrome, Edge and Firefox can't decode.
+// Checked 2026-12-12: every original below is VP9 WebM (Opus/Vorbis audio), answers range requests with CORS,
+// and decoded and seeked to 5 min before the end in Chrome. Commons' only playable-elsewhere transcode for each
+// is 360p mp4v, which Chrome, Edge and Firefox can't decode. (TheYoungLovers - NeverFear - 1950.ogv was
+// checked too and left out: its original is Theora, which Chrome no longer decodes.)
 export const LARGE_ORIGINALS = {
-  'File:The Front Page (1931).webm': { url: 'https://upload.wikimedia.org/wikipedia/commons/9/91/The_Front_Page_%281931%29.webm', height: 1080, bytes: 2214531515 },
+  'File:The Front Page (1931).webm': { url: 'https://upload.wikimedia.org/wikipedia/commons/9/91/The_Front_Page_%281931%29.webm', height: 1080, bytes: 2214531515 }, // 1436x1080, 2.21 GB, ~2.9 Mbps
+  "File:A Lady's Morals (1930).webm": { url: 'https://upload.wikimedia.org/wikipedia/commons/6/60/A_Lady%27s_Morals_%281930%29.webm', height: 540, bytes: 1859258014 }, // 720x540, 1.86 GB, ~2.9 Mbps
+  "File:A Soldier's Plaything (1930).webm": { url: 'https://upload.wikimedia.org/wikipedia/commons/c/c5/A_Soldier%27s_Plaything_%281930%29.webm', height: 538, bytes: 1835893198 }, // 716x538, 1.84 GB, ~4.3 Mbps
+  "File:A Woman of Paris, A Drama of Fate (1923) by Charlie Chaplin.webm": { url: 'https://upload.wikimedia.org/wikipedia/commons/0/06/A_Woman_of_Paris%2C_A_Drama_of_Fate_%281923%29_by_Charlie_Chaplin.webm', height: 1080, bytes: 2437730554 }, // 1440x1080, 2.44 GB, ~4 Mbps
+  "File:Beau Bandit (1930).webm": { url: 'https://upload.wikimedia.org/wikipedia/commons/d/db/Beau_Bandit_%281930%29.webm', height: 540, bytes: 1986398843 }, // 706x540, 1.99 GB, ~4.1 Mbps
+  "File:El presidio (1930).webm": { url: 'https://upload.wikimedia.org/wikipedia/commons/6/6f/El_presidio_%281930%29.webm', height: 540, bytes: 2713949737 }, // 720x540, 2.71 GB, ~4.1 Mbps
+  "File:Lord Byron of Broadway (1930).webm": { url: 'https://upload.wikimedia.org/wikipedia/commons/6/67/Lord_Byron_of_Broadway_%281930%29.webm', height: 540, bytes: 4153536449 }, // 720x540, 4.15 GB, ~7.2 Mbps
+  "File:One Romantic Night (1930).webm": { url: 'https://upload.wikimedia.org/wikipedia/commons/b/bf/One_Romantic_Night_%281930%29.webm', height: 540, bytes: 3678147537 }, // 720x540, 3.68 GB, ~6.8 Mbps
+  "File:The Belle of Broadway (1926) by Harry O. Hoyt.webm": { url: 'https://upload.wikimedia.org/wikipedia/commons/1/18/The_Belle_of_Broadway_%281926%29_by_Harry_O._Hoyt.webm', height: 1072, bytes: 1724387755 }, // 1469x1072, 1.72 GB, ~3.8 Mbps
 }
 const LARGE_ORIGINAL_OK = new Set(Object.keys(LARGE_ORIGINALS))
 
