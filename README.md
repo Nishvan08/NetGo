@@ -27,6 +27,8 @@ npm run build
 npm start                 # serves dist/ and /api on $PORT (default 8787)
 ```
 
+`npm test` runs the automated tests (Node's built-in test runner). They use throwaway databases in a temporary folder and never open the library database.
+
 ## Configuration (`.env`, server-side only)
 
 | Variable | Required | Purpose |
