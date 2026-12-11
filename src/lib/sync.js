@@ -86,12 +86,20 @@ async function push() {
   applyRemote(state) // another device may have been newer for some sections
   syncStatus.lastSync = Date.now(); syncStatus.error = null
 }
+// Playback saves progress every few seconds; upload at most once per 30 s (and right away when the tab
+// is hidden or closed) so a film doesn't turn into hundreds of uploads.
+const MIN_GAP = 30_000
+let lastPush = 0
 function schedulePush() {
-  if (!syncKey() || load('sync-off', false)) return
-  clearTimeout(timer)
-  timer = setTimeout(() => push().catch((e) => { syncStatus.error = e.message }), 4000)
+  if (!syncKey() || load('sync-off', false) || timer) return
+  const wait = Math.max(4000, MIN_GAP - (Date.now() - lastPush))
+  timer = setTimeout(() => { timer = null; lastPush = Date.now(); push().catch((e) => { syncStatus.error = e.message }) }, wait)
 }
-if (typeof window !== 'undefined') window.addEventListener('pagehide', () => { if (timer) { clearTimeout(timer); push().catch(() => {}) } })
+function flush() { if (timer) { clearTimeout(timer); timer = null; lastPush = Date.now(); push().catch(() => {}) } }
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flush)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush() })
+}
 
 /** Persist a synced section, but only mark it changed when the value really changed. */
 export function persist(section, value, profileId) {
