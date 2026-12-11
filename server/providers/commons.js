@@ -35,9 +35,15 @@ function cleanName(fileTitle) {
 
 /** Upload names carry years, directors and format notes ("Detour (1945) by Edgar G. Ulmer", "… - 16mm - UHD"). */
 export function tidyTitle(raw) {
-  let t = cleanName(String(raw).split(/title QS:|label QS:/)[0])
+  let t = cleanName(String(raw).split(/title QS:|label QS:/)[0]).replace(/^["“”']+|["“”']+$/g, '').trim()
   const paren = t.match(/^(.{2,}?)\s*\((?:1[89]\d{2}|20\d{2})(?:[^)]*)\)/)
   if (paren) t = paren[1]
+  // "The Italian (Reginald Barker, 1915)" — a credit-and-year parenthetical at the end.
+  t = t.replace(/\s*\([^()]*\b(?:1[89]\d{2}|20\d{2})\b[^()]*\)\s*$/, '')
+  // Upload notes: "- silent", "640 x 480", "Technicolor Version".
+  t = t.replace(/\s*[-–]\s*silent\b.*$/i, '').replace(/\s*\b\d{3,4}\s*x\s*\d{3,4}\b.*$/i, '').replace(/\s*[-–]?\s*technicolou?r\s+ver(?:i)?son\b.*$/i, '')
+  // "VoyagetothePlanetofPrehistoricWomen" → words (only for long names with no spaces).
+  if (!/\s/.test(t) && t.length > 12 && /[a-z][A-Z]/.test(t)) t = t.replace(/([a-z])([A-Z])/g, '$1 $2')
   return t
     .replace(/\s*[-–]\s*(16mm|35mm|flat|mono|uhd|sd|hq|restored|colori[sz]ed).*$/i, '')
     .replace(/\s*\((raw|restored|remastered|colori[sz]ed|high quality|hq|full)[^)]*\)\s*/gi, ' ')
