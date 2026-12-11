@@ -8,7 +8,7 @@ import { config, tmdbConfigured } from './config.js'
 import { db, q, isCleared } from './db.js'
 import { tmdb, suggestMatches, tmdbMetadata } from './tmdb.js'
 import { providers, provider, isAllowedMediaUrl } from './providers/index.js'
-import { listPublished, findTitle, publicItem, resolvePlayback, subtitleVtt, importCandidate, adminTitle, checkMedia, refreshTitleStatus, validateSubtitleUrl, languageLabel } from './library.js'
+import { addReviewedOriginals, listPublished, findTitle, publicItem, resolvePlayback, subtitleVtt, importCandidate, adminTitle, checkMedia, refreshTitleStatus, validateSubtitleUrl, languageLabel } from './library.js'
 import { cachedLibrary, invalidateLibrary } from './cache.js'
 import { scheduleBackups, backupNow, backupStatus, listBackups } from './backup.js'
 import { exportManifest, importManifest, MANIFEST_PATH } from './manifest.js'
@@ -323,6 +323,7 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 app.listen(config.port, () => {
   console.log(`NetGo API on http://localhost:${config.port}  (TMDB ${tmdbConfigured() ? 'on' : 'off'}, territory ${config.territory}, admin ${adminEnabled() ? 'on' : 'off — set ADMIN_PASSWORD'})`)
   scheduleBackups()
+  try { const n = addReviewedOriginals(); if (n) { invalidateLibrary(); console.log(`Added ${n} reviewed original video source(s).`) } } catch (e) { console.error(`Could not add reviewed originals: ${e.message}`) }
   // A fresh deployment (empty database) rebuilds the library from catalog/library.json in the background.
   const empty = !db.prepare('SELECT 1 FROM media LIMIT 1').get()
   if (empty && process.env.AUTO_SEED !== 'false' && fs.existsSync(MANIFEST_PATH)) {

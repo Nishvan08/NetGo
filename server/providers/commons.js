@@ -53,6 +53,15 @@ export function tidyTitle(raw) {
     .replace(/\s{2,}/g, ' ').trim()
 }
 
+// Commons files whose only transcode is MPEG-4 Part 2 (mp4v, Safari-only) but whose original WebM streams
+// fine: their original is offered despite its size. Each was checked by hand (codec, size, bitrate).
+//   The Front Page (1931) — checked 2026-12-12: original 1436×1080 VP9/Vorbis, 2.21 GB, ~2.9 Mbps;
+//   Commons' only transcode is 360p mp4v, which Chrome, Edge and Firefox can't decode.
+export const LARGE_ORIGINALS = {
+  'File:The Front Page (1931).webm': { url: 'https://upload.wikimedia.org/wikipedia/commons/9/91/The_Front_Page_%281931%29.webm', height: 1080, bytes: 2214531515 },
+}
+const LARGE_ORIGINAL_OK = new Set(Object.keys(LARGE_ORIGINALS))
+
 function toCandidate(page) {
   const vi = page.videoinfo?.[0]
   if (!vi) return null
@@ -76,8 +85,9 @@ function toCandidate(page) {
       return { url: d.src, format: k.includes('webm') ? 'webm' : 'mp4', height: Number(m[1]), label: k, bytes: null }
     })
     .filter(Boolean)
-  // Originals can be several GB (4K masters); only offer them when they're a reasonable size.
-  if (/\.webm$/i.test(page.title) && vi.url && (vi.size || 0) < 1.5e9) sources.push({ url: vi.url.split('?')[0], format: 'webm', height: vi.height || null, label: 'original', bytes: vi.size })
+  // Originals can be several GB (4K masters); only offer them when they're a reasonable size, or when the file
+  // is listed in LARGE_ORIGINAL_OK (reviewed by hand: Commons has no browser-playable transcode of it).
+  if (/\.webm$/i.test(page.title) && vi.url && ((vi.size || 0) < 1.5e9 || LARGE_ORIGINAL_OK.has(page.title))) sources.push({ url: vi.url.split('?')[0], format: 'webm', height: vi.height || null, label: 'original', bytes: vi.size })
   // Prefer webm per height; keep one mp4 fallback for Safari.
   const byHeight = new Map()
   for (const s of sources.sort((a, b) => (a.format === 'webm' ? -1 : 1) - (b.format === 'webm' ? -1 : 1))) {

@@ -1,6 +1,7 @@
 // Library service: serialising titles for the app, the playback resolver and the importer.
 import { db, q, tx, isCleared } from './db.js'
 import { provider, isAllowedMediaUrl } from './providers/index.js'
+import { LARGE_ORIGINALS } from './providers/commons.js'
 import { probeMedia, fetchText, TtlCache, UpstreamError } from './http.js'
 import { tmdbMetadata, tmdbSeason } from './tmdb.js'
 import { tmdbConfigured } from './config.js'
@@ -90,6 +91,21 @@ export async function checkMedia(m, { force = false } = {}) {
   db.prepare("UPDATE media SET availability = ?, last_checked = datetime('now'), check_error = ? WHERE id = ?").run(ok ? 'available' : 'unavailable', error, m.id)
   if ((m.availability === 'unavailable') !== !ok) invalidateLibrary()
   return ok
+}
+
+// Libraries imported before a file was added to LARGE_ORIGINALS keep only its unplayable transcode, and a
+// manifest restore skips titles already present — so add the reviewed original to those records at start-up.
+// Idempotent; touches only the listed Commons files, and only adds a missing source row.
+export function addReviewedOriginals() {
+  let added = 0
+  for (const [externalId, o] of Object.entries(LARGE_ORIGINALS)) {
+    for (const m of db.prepare("SELECT id FROM media WHERE provider = 'commons' AND external_id = ?").all(externalId)) {
+      if (db.prepare('SELECT 1 FROM sources WHERE media_id = ? AND url = ?').get(m.id, o.url)) continue
+      db.prepare("INSERT INTO sources (media_id, url, format, height, label, bytes) VALUES (?, ?, 'webm', ?, 'original', ?)").run(m.id, o.url, o.height, o.bytes)
+      added++
+    }
+  }
+  return added
 }
 
 // ── resolver ────────────────────────────────────────────────────────────────
