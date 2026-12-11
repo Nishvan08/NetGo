@@ -15,6 +15,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "24"
+      - key: NODE_ENV          # production mode: Express optimisations and daily database snapshots
+        value: production
       - key: DATABASE_PATH
         value: /var/data/netgo.db
       - key: STREAM_TERRITORY
@@ -27,3 +29,7 @@ services:
         sync: false
       - key: SESSION_SECRET
         generateValue: true
+      - key: CONTACT_URL       # your site or email; Wikimedia throttles anonymous clients harder
+        sync: false
+      - key: BACKUP_DIR        # daily SQLite snapshots on the persistent disk (newest 7 kept)
+        value: /var/data/backups

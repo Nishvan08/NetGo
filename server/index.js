@@ -10,6 +10,7 @@ import { tmdb, suggestMatches, tmdbMetadata } from './tmdb.js'
 import { providers, provider, isAllowedMediaUrl } from './providers/index.js'
 import { listPublished, findTitle, publicItem, resolvePlayback, subtitleVtt, importCandidate, adminTitle, checkMedia, refreshTitleStatus, validateSubtitleUrl, languageLabel } from './library.js'
 import { cachedLibrary, invalidateLibrary } from './cache.js'
+import { scheduleBackups } from './backup.js'
 import { exportManifest, importManifest, MANIFEST_PATH } from './manifest.js'
 import { createSync, getSync, putSync, syncLimiter } from './sync.js'
 import { startScan, startImport, getJob, listJobs, cancelJob, bulkApprove, importReport } from './bulk.js'
@@ -314,6 +315,7 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 
 app.listen(config.port, () => {
   console.log(`NetGo API on http://localhost:${config.port}  (TMDB ${tmdbConfigured() ? 'on' : 'off'}, territory ${config.territory}, admin ${adminEnabled() ? 'on' : 'off — set ADMIN_PASSWORD'})`)
+  scheduleBackups()
   // A fresh deployment (empty database) rebuilds the library from catalog/library.json in the background.
   const empty = !db.prepare('SELECT 1 FROM media LIMIT 1').get()
   if (empty && process.env.AUTO_SEED !== 'false' && fs.existsSync(MANIFEST_PATH)) {

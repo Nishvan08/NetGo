@@ -38,6 +38,7 @@ npm start                 # serves dist/ and /api on $PORT (default 8787)
 | `SESSION_SECRET` | recommended | Signs admin sessions. If unset, a random one is used and sessions end on restart. |
 | `CONTACT_URL` | recommended | A web page or email of yours, sent in the User-Agent. Wikimedia throttles anonymous clients much harder. |
 | `PORT` / `DATABASE_PATH` / `ALLOWED_ORIGINS` / `AUTO_SEED` | no | Port, SQLite file (default `data/netgo.db`), extra CORS origins, `false` to skip importing the manifest into an empty database. |
+| `BACKUP_HOURS` / `BACKUP_DIR` / `BACKUP_KEEP` | no | Database snapshot interval (default 24 in production, `0` off), folder (default `backups/` beside the database), how many to keep (7). |
 
 Only variables starting with `VITE_PUBLIC_` can reach the browser bundle (`vite.config.js`), so secrets can't leak into it by accident.
 
@@ -67,6 +68,10 @@ Licence screening is a tool, not legal advice. Public-domain status differs by c
 
 **Moving the library to another server.** The live library is the SQLite file (not in git). `catalog/library.json` is a manifest of it: source IDs, TMDB links, your approvals with their rights notes, intro/credits markers and extra subtitles. Update it with `npm run library:export` (or download it from `/api/admin/manifest`) and commit it. A server that starts with an empty database imports the manifest automatically in the background (set `AUTO_SEED=false` to stop that); `npm run seed` does the same by hand. Every entry is re-fetched from its source and re-checked, so approvals only carry over for items you approved. `npm run seed:catalogue` additionally runs every Commons bulk preset.
 
+## Backups
+
+`npm run db:backup` writes a consistent snapshot of the SQLite database (safe while the server runs) to `data/backups/` and keeps the newest 7. In production (`NODE_ENV=production`) the server also takes one a minute after starting and then every 24 hours. Set `BACKUP_HOURS`, `BACKUP_DIR` and `BACKUP_KEEP` to change this; on Render, snapshots go to the persistent disk. To restore, stop the server and copy a snapshot over the database file. Snapshots on the same disk protect against mistakes and corruption, not against losing the disk, so download one now and then (or use your host's disk snapshots).
+
 ## Watch progress and sync
 
 Profiles, Continue Watching, Recently Watched, My List and ratings are kept in the browser **and** on the NetGo server. Each browser gets a random sync code (Account → Sync & backup); only its SHA-256 hash is stored server-side. Enter the code on another device, or after moving NetGo to a new domain, to continue where you left off. Device-specific settings (subtitle style, autoplay) stay on each device. When the same profile changes on two devices, the most recent change wins.
@@ -87,6 +92,7 @@ server/
   manifest.js     portable library manifest (catalog/library.json) export/import
   sync.js         viewing-state sync (profiles, progress, history) keyed by a sync code
   cache.js        cached, gzipped library listing
+  backup.js       SQLite snapshots (npm run db:backup, daily in production)
   providers/      archive.js, commons.js, index.js (registry + media host allowlist)
 src/
   lib/api.js      client for /api (status, library, playback)

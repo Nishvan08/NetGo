@@ -12,7 +12,8 @@
     "preview": "npm run build && npm start",
     "seed": "node --use-system-ca --no-warnings=ExperimentalWarning server/seed.js",
     "seed:catalogue": "node --use-system-ca --no-warnings=ExperimentalWarning server/seed.js --catalogue",
-    "library:export": "node --no-warnings=ExperimentalWarning server/seed.js --export"
+    "library:export": "node --no-warnings=ExperimentalWarning server/seed.js --export",
+    "db:backup": "node --no-warnings=ExperimentalWarning server/backup.js"
   },
   "dependencies": {
     "express": "^5.3.0",
