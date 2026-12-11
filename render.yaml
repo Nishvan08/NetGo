@@ -21,8 +21,8 @@ services:
         value: /var/data/netgo.db
       - key: STREAM_TERRITORY
         value: AE
-      - key: TMDB_REGION
-        value: US
+      - key: TMDB_REGION       # certifications and "Also available on" providers for the UAE
+        value: AE
       - key: TMDB_READ_TOKEN
         sync: false            # set in the Render dashboard
       - key: ADMIN_PASSWORD
