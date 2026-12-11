@@ -70,7 +70,7 @@ Licence screening is a tool, not legal advice. Public-domain status differs by c
 
 ## Backups
 
-`npm run db:backup` writes a consistent snapshot of the SQLite database (safe while the server runs) to `data/backups/` and keeps the newest 7. In production (`NODE_ENV=production`) the server also takes one a minute after starting and then every 24 hours. Set `BACKUP_HOURS`, `BACKUP_DIR` and `BACKUP_KEEP` to change this; on Render, snapshots go to the persistent disk. To restore, stop the server and copy a snapshot over the database file. Snapshots on the same disk protect against mistakes and corruption, not against losing the disk, so download one now and then (or use your host's disk snapshots).
+`npm run db:backup` writes a consistent snapshot of the SQLite database (safe while the server runs) to `data/backups/` and keeps the newest 7. In production (`NODE_ENV=production`) the server also takes one a minute after starting and then every 24 hours. Set `BACKUP_HOURS`, `BACKUP_DIR` and `BACKUP_KEEP` to change this; on Render, snapshots go to the persistent disk (`/var/data/backups`), and in Docker to the `/app/data` volume. Each snapshot is integrity-checked before it replaces anything, older snapshots are pruned only after a good one is written, and a failed backup is logged without stopping the server. Admins can see the schedule, the last result and the snapshots on disk at `GET /api/admin/backups`, and take one now with `POST /api/admin/backups`. To restore, stop the server and copy a snapshot over the database file. Snapshots on the same disk protect against mistakes and corruption, not against losing the disk, so download one now and then (or use your host's disk snapshots).
 
 ## Watch progress and sync
 

@@ -10,7 +10,7 @@ import { tmdb, suggestMatches, tmdbMetadata } from './tmdb.js'
 import { providers, provider, isAllowedMediaUrl } from './providers/index.js'
 import { listPublished, findTitle, publicItem, resolvePlayback, subtitleVtt, importCandidate, adminTitle, checkMedia, refreshTitleStatus, validateSubtitleUrl, languageLabel } from './library.js'
 import { cachedLibrary, invalidateLibrary } from './cache.js'
-import { scheduleBackups } from './backup.js'
+import { scheduleBackups, backupNow, backupStatus, listBackups } from './backup.js'
 import { exportManifest, importManifest, MANIFEST_PATH } from './manifest.js'
 import { createSync, getSync, putSync, syncLimiter } from './sync.js'
 import { startScan, startImport, getJob, listJobs, cancelJob, bulkApprove, importReport } from './bulk.js'
@@ -48,7 +48,7 @@ const int = (v, d = null) => (Number.isInteger(Number(v)) && v !== '' && v != nu
 // ── public ────────────────────────────────────────────────────────────────
 app.get('/api/health', (req, res) => {
   const count = db.prepare("SELECT COUNT(*) n FROM titles WHERE status = 'published'").get().n
-  res.json({ ok: true, tmdb: tmdbConfigured(), region: config.region, territory: config.territory, admin: adminEnabled(), libraryTitles: count, providers: Object.values(providers).map((p) => ({ id: p.id, name: p.name })) })
+  res.json({ ok: true, tmdb: tmdbConfigured(), region: config.region, territory: config.territory, admin: adminEnabled(), libraryTitles: count, backups: backupStatus.enabled, providers: Object.values(providers).map((p) => ({ id: p.id, name: p.name })) })
 })
 
 app.get(/^\/api\/tmdb(\/.*)$/, wrap(async (req, res) => {
@@ -107,6 +107,13 @@ admin.use((req, res, next) => { if (req.method !== 'GET') res.on('finish', () =>
 
 // Portable library manifest (see server/manifest.js) — download it to rebuild this library elsewhere.
 admin.get('/manifest', (req, res) => res.set('Content-Disposition', 'attachment; filename="library.json"').json(exportManifest()))
+
+// Database snapshots (server/backup.js): status of the automatic schedule, the snapshots on disk, and a manual run.
+admin.get('/backups', (req, res) => res.json({ ...backupStatus, snapshots: listBackups().map(({ name, bytes, at }) => ({ name, bytes, at })) }))
+admin.post('/backups', (req, res) => {
+  try { const r = backupNow(); res.status(201).json({ name: path.basename(r.file), bytes: r.bytes, kept: r.kept }) }
+  catch (e) { res.status(500).json({ error: e.message }) }
+})
 
 admin.get('/providers', (req, res) => {
   res.json({ contactSet: Boolean(process.env.CONTACT_URL), providers: Object.values(providers).map((p) => ({ id: p.id, name: p.name, verifiesLicense: p.verifiesLicense, presets: p.presets || [] })) })
