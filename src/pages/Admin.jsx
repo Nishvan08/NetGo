@@ -515,6 +515,7 @@ const STATUS = {
   'too-short': ['Too short', 'border-white/20 text-muted'],
   extract: ['Trailer / clip', 'border-white/20 text-muted'],
   'not-film': ['Not a film', 'border-white/20 text-muted'],
+  'not-playable': ['No browser-safe video', 'border-white/20 text-muted'],
   'rights-unclear': ['Rights unclear', 'border-brand/60 text-brand'],
   failed: ['Failed', 'border-brand/60 text-brand'],
   imported: ['Published', 'border-[#46d369]/60 text-[#46d369]'],

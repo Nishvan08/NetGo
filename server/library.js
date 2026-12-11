@@ -8,6 +8,10 @@ import { invalidateLibrary } from './cache.js'
 
 const RECHECK_MS = 30 * 60_000
 const MIME = { mp4: 'video/mp4', webm: 'video/webm', ogg: 'video/ogg', hls: 'application/vnd.apple.mpegurl', dash: 'application/dash+xml' }
+// Wikimedia's `*.mpeg4.mov` transcodes carry MPEG-4 Part 2 video (`mp4v`). Chrome, Edge and Firefox
+// can't decode it (sound with a black picture), Safari can. Declaring the codec lets each browser's
+// canPlayType() skip what it can't show.
+const mimeFor = (s) => (/\.mpeg4\.mov$/i.test(s.url) ? 'video/mp4; codecs="mp4v.20.8, mp4a.40.2"' : MIME[s.format])
 const err = (message, status, code) => Object.assign(new Error(message), { status, code })
 
 // ── serialisation ───────────────────────────────────────────────────────────
@@ -110,7 +114,7 @@ export async function resolvePlayback(itemId, { season, episode, admin = false }
   let ok
   if (m.availability === 'available') { ok = true; checkMedia(m).catch(() => {}) } else ok = await checkMedia(m)
   const fresh = q.media(m.id)
-  const sources = q.sources(m.id).filter((s) => isAllowedMediaUrl(s.url)).map((s) => ({ url: s.url, format: s.format, mime: MIME[s.format], height: s.height, label: s.height ? `${s.height}p` : s.label }))
+  const sources = q.sources(m.id).filter((s) => isAllowedMediaUrl(s.url)).map((s) => ({ url: s.url, format: s.format, mime: mimeFor(s), height: s.height, label: s.height ? `${s.height}p` : s.label }))
   let type = sources.some((s) => s.format === 'hls') ? 'hls' : 'file'
   if (!ok) {
     if (fresh.embed_url) type = 'embed'

@@ -70,6 +70,9 @@ export function screen(c, { minMinutes = FEATURE_MINUTES, idx, requireFilm = tru
   if (kind === 'extract') return { status: 'extract', reason: 'Titled as a trailer, clip, excerpt or reel — not a complete work.' }
   if (kind === 'unknown') return { status: 'unknown-duration', reason: 'Duration not published by the source; checked from the file at import.' }
   if (c.durationSec < minMinutes * 60) return { status: 'too-short', reason: `${Math.round(c.durationSec / 60)} min — a short, serial chapter or clip; under the ${minMinutes}-minute minimum.` }
+  // Every browser must be able to show at least one rendition (Commons `*.mpeg4.mov` = MPEG-4 Part 2,
+  // which only Safari decodes). Sources may be absent at scan time; the import re-screens with full data.
+  if (c.sources?.length && !c.sources.some((x) => !/\.mpeg4\.mov$/i.test(x.url))) return { status: 'not-playable', reason: 'Only an MPEG-4 Part 2 (.mov) rendition — Chrome, Edge and Firefox can’t show the picture.' }
   if (requireFilm && c.isFilm === false) return { status: 'not-film', reason: 'Not categorised as a film on the source (could be a lecture, raw footage or a recording).' }
   if (c.license.verification === 'license-verified') return { status: 'ready', reason: c.license.reasons?.[0] || `${c.license.type}, verified by ${c.provider === 'commons' ? 'Wikimedia Commons' : c.provider}.` }
   return { status: 'needs-approval', reason: c.license.reasons?.[0] || 'Licence declared by the uploader — review before publishing.' }
