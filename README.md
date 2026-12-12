@@ -40,6 +40,7 @@ npm start                 # serves dist/ and /api on $PORT (default 8787)
 | `SESSION_SECRET` | recommended | Signs admin sessions. If unset, a random one is used and sessions end on restart. |
 | `CONTACT_URL` | recommended | A web page or email of yours, sent in the User-Agent. Wikimedia throttles anonymous clients much harder. |
 | `PORT` / `DATABASE_PATH` / `ALLOWED_ORIGINS` / `AUTO_SEED` | no | Port, SQLite file (default `data/netgo.db`), extra CORS origins, `false` to skip importing the manifest into an empty database. |
+| `SYNC_MANIFEST` | no (off) | `true` to add, at each start, manifest entries the database doesn't have yet (see below). |
 | `BACKUP_HOURS` / `BACKUP_DIR` / `BACKUP_KEEP` | no | Database snapshot interval (default 24 in production, `0` off), folder (default `backups/` beside the database), how many to keep (7). |
 
 Only variables starting with `VITE_PUBLIC_` can reach the browser bundle (`vite.config.js`), so secrets can't leak into it by accident.
@@ -69,6 +70,8 @@ Open **Account → Content source → Open content manager** (or go to `/admin`)
 Licence screening is a tool, not legal advice. Public-domain status differs by country: for the UAE (Federal Decree-Law 38/2021) audiovisual works are generally protected for 50 years from publication, so a US public-domain film can still be protected there; NetGo only auto-verifies public-domain films released before that window.
 
 **Moving the library to another server.** The live library is the SQLite file (not in git). `catalog/library.json` is a manifest of it: source IDs, TMDB links, your approvals with their rights notes, intro/credits markers and extra subtitles. Update it with `npm run library:export` (or download it from `/api/admin/manifest`) and commit it. A server that starts with an empty database imports the manifest automatically in the background (set `AUTO_SEED=false` to stop that); `npm run seed` does the same by hand. Every entry is re-fetched from its source and re-checked, so approvals only carry over for items you approved. `npm run seed:catalogue` additionally runs every Commons bulk preset.
+
+**Adding new catalogue titles to a running server.** A server whose database already has titles does not re-read the manifest. To bring over titles you imported locally and committed, set `SYNC_MANIFEST=true` (on Render: Environment), redeploy, and watch the log for `Catalogue sync finished: N added`. Only entries missing from that database are imported, each with fresh licence checks; existing titles, edits and approvals are left alone. Turn it off again afterwards: while it is on, a title you delete in the admin comes back on the next restart if it is still in the manifest.
 
 ## Backups
 

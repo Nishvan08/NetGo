@@ -331,5 +331,14 @@ app.listen(config.port, () => {
     importManifest(MANIFEST_PATH, { log: () => {} })
       .then((r) => console.log(`Library import finished: ${r.imported} imported, ${r.skipped} skipped, ${r.failed} failed.`))
       .catch((e) => console.error('Library import failed:', e.message))
+  } else if (!empty && process.env.SYNC_MANIFEST === 'true' && fs.existsSync(MANIFEST_PATH)) {
+    // Opt-in: add catalogue entries this database doesn't have yet (e.g. titles imported locally and
+    // committed to catalog/library.json). Existing titles are never touched, and every new entry goes through
+    // the normal import with fresh licence checks. Off by default because while it is on, a title deleted
+    // in the admin comes back on the next restart if it is still in the manifest.
+    console.log('SYNC_MANIFEST is on — adding new catalog/library.json entries in the background…')
+    importManifest(MANIFEST_PATH, { log: (line) => console.log(`  ${line}`) })
+      .then((r) => console.log(`Catalogue sync finished: ${r.imported} added, ${r.skipped} already present, ${r.failed} failed.`))
+      .catch((e) => console.error('Catalogue sync failed:', e.message))
   }
 })

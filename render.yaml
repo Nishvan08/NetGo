@@ -33,3 +33,5 @@ services:
         sync: false
       - key: BACKUP_DIR        # daily SQLite snapshots on the persistent disk (newest 7 kept)
         value: /var/data/backups
+      - key: SYNC_MANIFEST     # set to true in the dashboard to add new catalog/library.json titles at start-up; off afterwards
+        sync: false
