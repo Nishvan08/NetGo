@@ -1,6 +1,6 @@
 {
  "version": 1,
- "exportedAt": "2026-12-10T23:37:31.914Z",
+ "exportedAt": "2026-12-12T15:41:00.874Z",
  "territory": "AE",
  "entries": [
   {
@@ -8760,6 +8760,212 @@
     "year": 1952,
     "genres": [],
     "description": "An Assault of Justice Part 2, 1952 Korean-language Korean War documentary"
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:Douglas Fairbanks in Robin Hood (1922).webm",
+   "kind": "movie",
+   "status": "published",
+   "title": {
+    "name": "Douglas Fairbanks in Robin Hood",
+    "year": 1922,
+    "genres": [],
+    "description": "American silent film Douglas Fairbanks in Robin Hood (1922)"
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:The Thief of Bagdad (1924).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 28963
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:The Iron Mask (1929).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 79761
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:Our Hospitality (1923).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 701
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:Go West (1925).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 33015
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:Steamboat Bill Jr. (1928) by Charles Riesner.webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 25768
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:The Cameraman (1928).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 31411
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:Sherlock Jr.(1924).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 992
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:The Circus (1928) by Charlie Chaplin (restored version).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 28978
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:The Hunchback of Notre Dame (Wallace Worsley, 1923).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 18987
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:The Unknown (1927) by Tod Browning.webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 27503
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:Orlacs Hände (1924).webm",
+   "kind": "movie",
+   "status": "published",
+   "title": {
+    "name": "Orlacs Hände",
+    "year": 1924,
+    "genres": [],
+    "description": "Austrian silent film The Hands of Orlac (1924)"
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:Waxworks (1924) by Paul Leni.webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 27522
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:Sherlock Holmes (1916).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 342831
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:Sherlock Holmes and the Secret Weapon (1943).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 18706
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:The Great Flamarion (1945) by Anthony Mann.webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 35543
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:20,000 Leagues Under the Sea (1916).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 30266
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:Himmelskibet (1918).webm",
+   "kind": "movie",
+   "status": "published",
+   "title": {
+    "name": "Himmelskibet",
+    "year": 1918,
+    "genres": [],
+    "description": "Danish silent film"
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:The Wizard Of Oz (1925).webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 47508
+   }
+  },
+  {
+   "provider": "commons",
+   "externalId": "File:Humanity and Paper Balloons (1937) by Sadao Yamanaka.webm",
+   "kind": "movie",
+   "status": "published",
+   "tmdb": {
+    "type": "movie",
+    "id": 84237
    }
   }
  ]
